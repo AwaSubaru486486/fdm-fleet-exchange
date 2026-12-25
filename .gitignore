@@ -1,0 +1,69 @@
+# 本地敏感与隐私文件（永不入仓）
+/private/
+~$*
+
+# 凭据与密钥（仅精准放行根目录脱敏样例，嵌套目录同类文件默认拒收）
+.env
+.env.*
+!/.env.example
+*.pem
+*.p12
+*.pfx
+*.key
+
+# C++ 构建目录与运行隔离输出（严格锚定仓库根，绝不误吞 src/、tests/、docs/ 下同名子目录）
+/build/
+/build-*/
+/cmake-build-*/
+/out/
+/dist/
+/logs/
+/exports/
+/tmp/
+/runtime/
+
+# 编译中间文件与二进制产物
+*.obj
+*.o
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.a
+*.dll
+*.so
+*.dylib
+*.exe
+
+# IDE 与工具链本地缓存（明确本机缓存、用户预设与编译数据库任意层级忽略；共享配置另行列准）
+.vs/
+/.vscode/
+.idea/
+/.cache/
+*.user
+*.suo
+*.sln.docstates
+CMakeUserPresets.json
+compile_commands.json
+
+# 运行时数据库（含全部 WAL/SHM/Journal 侧文件）、日志与精准数字轮转日志、临时归档包
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+*.log
+*.log.[0-9]
+*.log.[0-9][0-9]
+*.log.[0-9].gz
+*.log.[0-9][0-9].gz
+*.zip
+*.7z
+*.tar.gz

@@ -1,0 +1,49 @@
+* text=auto
+
+# 文档与结构化文本统一 LF
+.gitignore text eol=lf
+.gitattributes text eol=lf
+*.md text eol=lf
+*.txt text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.toml text eol=lf
+*.ini text eol=lf
+*.csv text eol=lf
+
+# C/C++ 与构建脚本统一 LF
+*.h text eol=lf
+*.hpp text eol=lf
+*.hh text eol=lf
+*.c text eol=lf
+*.cc text eol=lf
+*.cpp text eol=lf
+*.cxx text eol=lf
+*.ui text eol=lf
+*.qrc text eol=lf
+*.cmake text eol=lf
+CMakeLists.txt text eol=lf
+*.sh text eol=lf
+
+# Windows 脚本统一 CRLF（本机 PowerShell 5.1 含非 ASCII 字符脚本另须 UTF-8 BOM 或显式解码）
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# 二进制与字节级样本原样保存（置于通用文本规则之后，确保覆盖同扩展名）
+*.bin binary
+*.dat binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.bmp binary
+*.ico binary
+*.pdf binary
+*.docx binary
+*.pptx binary
+*.xlsx binary
+*.db binary
+*.sqlite binary
+*.sqlite3 binary
+tests/fixtures/raw/** binary !eol
