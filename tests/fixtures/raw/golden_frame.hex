@@ -1,0 +1,9 @@
+# FDM1 DATA TelemetryBatch golden frame. CRC covers bytes 0..174.
+# Header offsets [0..3] magic, [4] major, [5] minor, [6] role, [7] type.
+# Header offsets [8..9] flags, [10..11] reserved, [12..27] RFC 9562 batch.
+# Header offsets [28..31] generation, [32..35] payload length, [36..43] sequence.
+# Payload starts at 44 with ChunkHeader, count, then TelemetrySample.
+# Sample starts at 72. It includes u64 process_time_ms [100..107],
+# job_id [120..127], DeviceState [128], fault mask [129..132],
+# and u16 fan_speed_centi_pct [143..144]. Trailer [175..178] is CRC-32/ISO-HDLC LE.
+46 44 4D 31 01 00 02 15 00 00 00 00 00 11 22 33 44 55 66 77 88 99 AA BB CC DD EE FF 02 00 00 00 83 00 00 00 07 00 00 00 00 00 00 00 00 11 22 33 44 55 66 77 88 99 AA BB CC DD EE FF 00 00 00 00 01 00 00 00 01 00 00 00 01 00 00 00 07 00 00 00 00 00 00 00 08 07 06 05 04 03 02 01 18 17 16 15 14 13 12 11 09 07 06 05 04 03 02 01 02 00 00 00 03 00 00 00 00 00 00 00 88 77 66 55 44 33 22 11 02 3F 00 00 00 A8 61 00 00 70 17 00 00 4C 1D 10 27 B0 04 00 00 88 13 00 00 0A 00 00 00 14 00 00 00 88 13 10 0E 00 00 00 5A 62 02 29 00 00 00 EE E2 3D 7D
