@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace fdm::common {
@@ -23,14 +24,27 @@ struct ValidationResult {
 struct FleetDeviceConfig {
     std::uint32_t device_id = 0;
     std::string name;
+    std::string model;
     std::string endpoint;
-    std::uint32_t hotend_limit_centi_c = 30000;
-    std::uint32_t bed_limit_centi_c = 12000;
+    std::uint32_t hotend_limit_centi_c = 26500;
+    std::uint32_t bed_limit_centi_c = 11500;
     std::uint32_t low_filament_threshold_mg = 500000;
+    std::uint32_t initial_filament_mg = 2000000;
+};
+
+struct InitialRules {
+    std::uint32_t overtemp_duration_ms = 3000;
+    std::uint32_t temp_rate_limit_centi_c_per_s = 1500;
+    std::uint32_t suppression_window_ms = 30000;
 };
 
 struct FleetInitConfig {
     std::uint32_t schema_version = 1;
+    std::string listen_host = kDefaultListenHost;
+    std::uint32_t listen_port = kDefaultListenPort;
+    std::uint32_t process_sample_interval_ms = 500;
+    std::uint32_t offline_timeout_ms = 5000;
+    InitialRules initial_rules;
     std::uint32_t heartbeat_interval_ms = 1000;
     std::uint32_t telemetry_interval_ms = 1000;
     std::uint32_t max_devices = 100;
@@ -40,21 +54,29 @@ struct FleetInitConfig {
 
 struct FieldStateSet {
     std::uint32_t bits = 0;
+    bool operator==(const FieldStateSet &) const = default;
 
     FieldStatus get(TelemetryFieldIndex index) const
     {
+        if (index >= TelemetryFieldIndex::Count) {
+            return FieldStatus::Invalid;
+        }
         const std::uint32_t shift =
             static_cast<std::uint32_t>(index) * 2u;
         return static_cast<FieldStatus>((bits >> shift) & 0x3u);
     }
 
-    void set(TelemetryFieldIndex index, FieldStatus status)
+    bool set(TelemetryFieldIndex index, FieldStatus status)
     {
+        if (index >= TelemetryFieldIndex::Count || status > FieldStatus::NotApplicable) {
+            return false;
+        }
         const std::uint32_t shift =
             static_cast<std::uint32_t>(index) * 2u;
         const std::uint32_t mask = 0x3u << shift;
         bits = (bits & ~mask)
-            | ((static_cast<std::uint32_t>(status) & 0x3u) << shift);
+            | (static_cast<std::uint32_t>(status) << shift);
+        return true;
     }
 };
 
@@ -86,6 +108,7 @@ struct TelemetrySample {
     std::uint32_t remaining_time_s = 0;
     std::uint32_t filament_remaining_mg = 0;
     std::uint32_t filament_consumed_delta_mg = 0;
+    bool operator==(const TelemetrySample &) const = default;
 };
 
 struct HeartbeatItem {
@@ -95,6 +118,7 @@ struct HeartbeatItem {
     std::uint64_t last_sample_seq = 0;
     std::uint32_t fault_mask = 0;
     bool alive_flag = false;
+    bool operator==(const HeartbeatItem &) const = default;
 };
 
 struct HeartbeatBatchPayload {
@@ -129,7 +153,31 @@ struct CommandStateEvidence {
     DeviceState device_state = DeviceState::Offline;
     std::uint32_t fault_mask = 0;
     std::string state_summary;
+    bool operator==(const CommandStateEvidence &) const = default;
 };
+
+// Parameter fields below are explicit LE wire values. Only 03 assigns job_id.
+struct FaultCommandParams {
+    FaultBit fault = FaultBit::None; // A single remotely injectable bit, u32.
+};
+
+struct InsertJobCommandParams {
+    std::uint64_t job_id = 0;
+    std::uint32_t total_layers = 0;
+    std::uint32_t layer_duration_s = 0;
+    std::uint32_t estimated_filament_mg = 0;
+};
+
+struct CancelJobCommandParams {
+    std::uint64_t job_id = 0;
+};
+
+struct SetSpeedCommandParams {
+    std::uint32_t speed_multiplier_centi = 100;
+};
+
+using CommandParams = std::variant<FaultCommandParams, InsertJobCommandParams,
+                                   CancelJobCommandParams, SetSpeedCommandParams>;
 
 struct CmdRequestPayload {
     std::uint64_t cmd_id = 0;
@@ -137,7 +185,7 @@ struct CmdRequestPayload {
     std::uint32_t device_id = 0;
     CommandType cmd_type = CommandType::InjectFault;
     std::vector<std::uint8_t> params;
-    std::array<std::uint8_t, 32> param_digest {};
+    CommandDigest param_digest {};
 };
 
 struct CmdAckPayload {
@@ -172,7 +220,7 @@ struct ShutdownNoticePayload {
 };
 
 struct ChunkHeader {
-    BatchId batch_id {};
+    BatchId chunk_set_id {}; // 16 raw bytes, independent of FrameHeader::run_batch_id.
     std::uint32_t chunk_index = 0;
     std::uint32_t chunk_count = 0;
 };
@@ -181,6 +229,7 @@ struct FreshSnapshotItem {
     HeartbeatItem heartbeat;
     TelemetrySample latest_sample;
     std::uint64_t live_start_seq = 0;
+    bool operator==(const FreshSnapshotItem &) const = default;
 };
 
 struct FreshSnapshotPayload {
@@ -210,6 +259,9 @@ struct BackfillBatchPayload {
 ValidationResult validateFleetInitConfig(const FleetInitConfig &config);
 ValidationResult validateCommandEvidence(const CommandStateEvidence &evidence);
 ValidationResult validateTelemetrySample(const TelemetrySample &sample);
+bool samplesHaveSameSourceFacts(TelemetrySample a, TelemetrySample b);
+bool validHeartbeatItem(const HeartbeatItem &item);
+bool validChunkHeader(const ChunkHeader &header);
 ValidationResult validateFreshSnapshotItem(const FreshSnapshotItem &item);
 
 } // namespace fdm::common

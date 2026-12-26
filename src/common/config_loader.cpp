@@ -14,6 +14,9 @@ namespace {
 
 const QSet<QString> kConfigFields = {
     QStringLiteral("schema_version"),
+    QStringLiteral("listen_host"), QStringLiteral("listen_port"),
+    QStringLiteral("process_sample_interval_ms"), QStringLiteral("offline_timeout_ms"),
+    QStringLiteral("initial_rules"),
     QStringLiteral("heartbeat_interval_ms"),
     QStringLiteral("telemetry_interval_ms"),
     QStringLiteral("max_devices"),
@@ -21,9 +24,15 @@ const QSet<QString> kConfigFields = {
     QStringLiteral("devices")
 };
 
+const QSet<QString> kRuleFields = {
+    QStringLiteral("overtemp_duration_ms"), QStringLiteral("temp_rate_limit_centi_c_per_s"),
+    QStringLiteral("suppression_window_ms")
+};
+
 const QSet<QString> kDeviceFields = {
     QStringLiteral("device_id"),
     QStringLiteral("name"),
+    QStringLiteral("model"), QStringLiteral("initial_filament_mg"),
     QStringLiteral("endpoint"),
     QStringLiteral("hotend_limit_centi_c"),
     QStringLiteral("bed_limit_centi_c"),
@@ -44,7 +53,7 @@ void checkUnknown(const QJsonObject &object, const QSet<QString> &known,
 }
 
 bool readUInt(const QJsonObject &object, const QString &key,
-              std::uint32_t maximum, std::uint32_t *value,
+              std::uint32_t *value,
               QStringList *errors)
 {
     if (!object.contains(key)) {
@@ -58,7 +67,7 @@ bool readUInt(const QJsonObject &object, const QString &key,
     }
     const double number = jsonValue.toDouble();
     if (!std::isfinite(number) || number < 0.0
-        || number > static_cast<double>(maximum)
+        || number > UINT32_MAX
         || std::floor(number) != number) {
         errors->append(QStringLiteral("field is out of range: ") + key);
         return false;
@@ -68,7 +77,7 @@ bool readUInt(const QJsonObject &object, const QString &key,
 }
 
 bool readString(const QJsonObject &object, const QString &key,
-                QString *value, QStringList *errors)
+                std::string *value, QStringList *errors)
 {
     if (!object.contains(key)) {
         errors->append(QStringLiteral("missing field: ") + key);
@@ -78,11 +87,7 @@ bool readString(const QJsonObject &object, const QString &key,
         errors->append(QStringLiteral("field is not text: ") + key);
         return false;
     }
-    *value = object.value(key).toString();
-    if (value->isEmpty()) {
-        errors->append(QStringLiteral("field is empty: ") + key);
-        return false;
-    }
+    *value = object.value(key).toString().toStdString();
     return true;
 }
 
@@ -95,73 +100,55 @@ ConfigLoadResult parseFleetInitConfig(const QJsonObject &object,
     checkUnknown(object, kConfigFields, QString(), rejectUnknownFields,
                  &result.errors);
 
-    std::uint32_t schemaVersion = 0;
-    std::uint32_t heartbeatInterval = 0;
-    std::uint32_t telemetryInterval = 0;
-    std::uint32_t maxDevices = 0;
-    std::uint32_t speedMultiplier = 0;
-    readUInt(object, QStringLiteral("schema_version"), 1,
-             &schemaVersion, &result.errors);
-    readUInt(object, QStringLiteral("heartbeat_interval_ms"), 60000,
-             &heartbeatInterval, &result.errors);
-    readUInt(object, QStringLiteral("telemetry_interval_ms"), 60000,
-             &telemetryInterval, &result.errors);
-    readUInt(object, QStringLiteral("max_devices"), 1000,
-             &maxDevices, &result.errors);
-    readUInt(object, QStringLiteral("default_speed_multiplier_centi"), 1000,
-             &speedMultiplier, &result.errors);
+    FleetInitConfig &config = result.config;
+    auto *errors = &result.errors;
+    readUInt(object, "schema_version", &config.schema_version, errors);
+    readString(object, "listen_host", &config.listen_host, errors);
+    readUInt(object, "listen_port", &config.listen_port, errors);
+    readUInt(object, "process_sample_interval_ms", &config.process_sample_interval_ms, errors);
+    readUInt(object, "offline_timeout_ms", &config.offline_timeout_ms, errors);
+    readUInt(object, "heartbeat_interval_ms", &config.heartbeat_interval_ms, errors);
+    readUInt(object, "telemetry_interval_ms", &config.telemetry_interval_ms, errors);
+    readUInt(object, "max_devices", &config.max_devices, errors);
+    readUInt(object, "default_speed_multiplier_centi", &config.default_speed_multiplier_centi, errors);
 
-    if (!object.contains(QStringLiteral("devices"))
-        || !object.value(QStringLiteral("devices")).isArray()) {
-        result.errors.append(QStringLiteral("devices must be an array"));
+    if (!object.value("initial_rules").isObject()) {
+        errors->append("initial_rules must be an object");
     } else {
-        const QJsonArray devices = object.value(QStringLiteral("devices")).toArray();
+        const QJsonObject rules = object.value("initial_rules").toObject();
+        checkUnknown(rules, kRuleFields, "initial_rules.", rejectUnknownFields, errors);
+        InitialRules &initial = config.initial_rules;
+        readUInt(rules, "overtemp_duration_ms", &initial.overtemp_duration_ms, errors);
+        readUInt(rules, "temp_rate_limit_centi_c_per_s",
+                 &initial.temp_rate_limit_centi_c_per_s, errors);
+        readUInt(rules, "suppression_window_ms", &initial.suppression_window_ms, errors);
+    }
+
+    if (!object.value("devices").isArray()) {
+        errors->append("devices must be an array");
+    } else {
+        const QJsonArray devices = object.value("devices").toArray();
         for (int index = 0; index < devices.size(); ++index) {
-            const QJsonValue value = devices.at(index);
-            if (!value.isObject()) {
-                result.errors.append(
-                    QStringLiteral("devices[%1] must be an object").arg(index));
+            const QString prefix = QStringLiteral("devices[%1].").arg(index);
+            if (!devices.at(index).isObject()) {
+                errors->append(QStringLiteral("devices[%1] must be an object").arg(index));
                 continue;
             }
-            const QJsonObject deviceObject = value.toObject();
-            const QString prefix =
-                QStringLiteral("devices[%1].").arg(index);
-            checkUnknown(deviceObject, kDeviceFields, prefix,
-                         rejectUnknownFields, &result.errors);
+            const QJsonObject obj = devices.at(index).toObject();
+            checkUnknown(obj, kDeviceFields, prefix, rejectUnknownFields, errors);
             FleetDeviceConfig device;
-            std::uint32_t id = 0;
-            std::uint32_t hotend = 0;
-            std::uint32_t bed = 0;
-            std::uint32_t lowFilament = 0;
-            QString name;
-            QString endpoint;
-            readUInt(deviceObject, QStringLiteral("device_id"), 1000000,
-                     &id, &result.errors);
-            readString(deviceObject, QStringLiteral("name"),
-                       &name, &result.errors);
-            readString(deviceObject, QStringLiteral("endpoint"),
-                       &endpoint, &result.errors);
-            readUInt(deviceObject, QStringLiteral("hotend_limit_centi_c"), 50000,
-                     &hotend, &result.errors);
-            readUInt(deviceObject, QStringLiteral("bed_limit_centi_c"), 50000,
-                     &bed, &result.errors);
-            readUInt(deviceObject, QStringLiteral("low_filament_threshold_mg"),
-                     50000000u, &lowFilament, &result.errors);
-            device.device_id = id;
-            device.name = name.toStdString();
-            device.endpoint = endpoint.toStdString();
-            device.hotend_limit_centi_c = hotend;
-            device.bed_limit_centi_c = bed;
-            device.low_filament_threshold_mg = lowFilament;
-            result.config.devices.push_back(device);
+            readUInt(obj, "device_id", &device.device_id, errors);
+            readString(obj, "name", &device.name, errors);
+            readString(obj, "model", &device.model, errors);
+            readString(obj, "endpoint", &device.endpoint, errors);
+            readUInt(obj, "hotend_limit_centi_c", &device.hotend_limit_centi_c, errors);
+            readUInt(obj, "bed_limit_centi_c", &device.bed_limit_centi_c, errors);
+            readUInt(obj, "initial_filament_mg", &device.initial_filament_mg, errors);
+            readUInt(obj, "low_filament_threshold_mg", &device.low_filament_threshold_mg, errors);
+            config.devices.push_back(device);
         }
     }
 
-    result.config.schema_version = schemaVersion;
-    result.config.heartbeat_interval_ms = heartbeatInterval;
-    result.config.telemetry_interval_ms = telemetryInterval;
-    result.config.max_devices = maxDevices;
-    result.config.default_speed_multiplier_centi = speedMultiplier;
     const ValidationResult validation = validateFleetInitConfig(result.config);
     for (const std::string &error : validation.errors) {
         result.errors.append(QString::fromStdString(error));

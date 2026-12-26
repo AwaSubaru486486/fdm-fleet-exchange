@@ -17,6 +17,7 @@ target_include_directories(fdm_common
 target_compile_features(fdm_common PUBLIC cxx_std_20)
 
 add_library(fdm_common_qt STATIC
+    command_digest.cpp
     config_loader.cpp
 )
 

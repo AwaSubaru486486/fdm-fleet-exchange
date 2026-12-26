@@ -15,8 +15,13 @@ ApplicationWindow {
     property bool quick3dImported: true
     property bool safe2dReady: false
     property bool shapeReady: true
-    property bool modelReady: printer.status === Model.Ready
-        && gantry.status === Model.Ready && extruder.status === Model.Ready
+    function hasVolume(bounds) {
+        return bounds.maximum.x > bounds.minimum.x
+            && bounds.maximum.y > bounds.minimum.y
+            && bounds.maximum.z > bounds.minimum.z
+    }
+    readonly property bool modelReady: hasVolume(printer.bounds)
+        && hasVolume(gantry.bounds) && hasVolume(extruder.bounds)
     property bool show3D: true
     property real yaw: 0
 
@@ -50,27 +55,37 @@ ApplicationWindow {
             clearColor: "#172033"
         }
         camera: PerspectiveCamera {
-            position: Qt.vector3d(4, 3, 7)
+            position: Qt.vector3d(5.1, 4.35, 8.8)
             eulerRotation: Qt.vector3d(-15, 30, 0)
+            clipNear: 0.1
+            clipFar: 1000
+            fieldOfView: 42
         }
-        DirectionalLight { eulerRotation: Qt.vector3d(-35, -25, 0); brightness: 1.5 }
+        DirectionalLight {
+            eulerRotation: Qt.vector3d(-40, 35, 0)
+            brightness: 1.1
+            ambientColor: "#888888"
+        }
+        DirectionalLight { eulerRotation: Qt.vector3d(-15, -70, 0); brightness: 0.5 }
         Node {
             eulerRotation: Qt.vector3d(0, root.yaw, 0)
             Model {
                 id: printer
                 objectName: "SmokePrinterModel"
-                source: "qrc:/FdmFleet/Smoke/assets/meshes/base_mesh.mesh"
-                materials: PrincipledMaterial { baseColor: "#45b7d1" }
+                source: controller.testMissingMesh
+                    ? "qrc:/FdmFleet/Smoke/assets/meshes/missing.mesh"
+                    : "qrc:/FdmFleet/Smoke/assets/meshes/base_mesh.mesh"
+                materials: PrincipledMaterial { baseColor: "#45b7d1"; cullMode: Material.NoCulling }
             }
             Model {
                 id: gantry
                 source: "qrc:/FdmFleet/Smoke/assets/meshes/left_gantry_mesh.mesh"
-                materials: PrincipledMaterial { baseColor: "#60a5fa" }
+                materials: PrincipledMaterial { baseColor: "#60a5fa"; cullMode: Material.NoCulling }
             }
             Model {
                 id: extruder
                 source: "qrc:/FdmFleet/Smoke/assets/meshes/extruder_mesh.mesh"
-                materials: PrincipledMaterial { baseColor: "#fbbf24" }
+                materials: PrincipledMaterial { baseColor: "#fbbf24"; cullMode: Material.NoCulling }
             }
         }
         MouseArea {

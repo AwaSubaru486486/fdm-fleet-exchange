@@ -7,6 +7,14 @@
 namespace fdm::common {
 
 using BatchId = std::array<std::uint8_t, 16>;
+using CommandDigest = std::array<std::uint8_t, 32>;
+
+// Both TCP channels use one listener. HELLO identifies the socket role.
+inline constexpr char kDefaultListenHost[] = "127.0.0.1";
+constexpr std::uint16_t kDefaultListenPort = 18420;
+inline constexpr char kConfigArg[] = "--config";
+inline constexpr char kPortArg[] = "--port";
+inline constexpr char kInstanceArg[] = "--instance";
 
 enum class ChannelRole : std::uint8_t {
     Ctrl = 1,
@@ -77,8 +85,8 @@ enum class CommandScope : std::uint8_t {
 enum class CommandType : std::uint8_t {
     InjectFault = 1,
     ClearFault = 2,
-    InsertTask = 3,
-    CancelTask = 4,
+    InsertJob = 3,
+    CancelJob = 4,
     SetSpeedMultiplier = 5
 };
 
@@ -170,6 +178,7 @@ constexpr std::uint32_t kCandidateMaxChunkCount = 512;
 constexpr std::size_t kCandidateMaxPendingChunkSets = 64;
 constexpr std::size_t kCandidateMaxReassemblyBytes = 4u * 1024u * 1024u;
 constexpr std::size_t kCandidateMaxSnapshotItems = 4096;
+constexpr std::size_t kCandidateMaxPendingSamples = 32768;
 
 // REQ-B01c mandatory fault bits. Bits above bit 5 are reserved in API v1.
 constexpr std::uint32_t kValidFaultMask = 0x3Fu;

@@ -11,6 +11,22 @@ ValidationResult validateFleetInitConfig(const FleetInitConfig &config)
     if (config.schema_version != 1) {
         result.addError("schema_version must be 1");
     }
+    if (config.listen_host.empty() || config.listen_port < 1024
+        || config.listen_port > 65535) {
+        result.addError("listen_host is empty or listen_port is out of range");
+    }
+    if (config.process_sample_interval_ms == 0
+        || config.process_sample_interval_ms > 60000) {
+        result.addError("process_sample_interval_ms is out of range");
+    }
+    if (config.offline_timeout_ms < 3ull * config.heartbeat_interval_ms) {
+        result.addError("offline_timeout_ms must cover at least three heartbeats");
+    }
+    const InitialRules &rules = config.initial_rules;
+    if (rules.overtemp_duration_ms == 0 || rules.temp_rate_limit_centi_c_per_s == 0
+        || rules.suppression_window_ms == 0) {
+        result.addError("initial_rules values must be positive");
+    }
     if (config.heartbeat_interval_ms == 0
         || config.heartbeat_interval_ms > 60000) {
         result.addError("heartbeat_interval_ms is out of range");
@@ -25,15 +41,18 @@ ValidationResult validateFleetInitConfig(const FleetInitConfig &config)
     if (config.devices.size() > config.max_devices) {
         result.addError("devices exceeds max_devices");
     }
-    if (config.default_speed_multiplier_centi == 0
-        || config.default_speed_multiplier_centi > 1000) {
+    if (config.default_speed_multiplier_centi != 100
+        && config.default_speed_multiplier_centi != 1000) {
         result.addError("default_speed_multiplier_centi is out of range");
     }
 
     std::set<std::uint32_t> deviceIds;
     for (const FleetDeviceConfig &device : config.devices) {
-        if (device.device_id == 0) {
-            result.addError("device_id must be non-zero");
+        if (device.device_id == 0 || device.device_id > config.max_devices) {
+            result.addError("device_id must be in 1..max_devices");
+        }
+        if (device.name.empty() || device.model.empty() || device.endpoint.empty()) {
+            result.addError("device name, model and endpoint must be non-empty");
         }
         if (!deviceIds.insert(device.device_id).second) {
             result.addError("duplicate device_id");
@@ -42,8 +61,9 @@ ValidationResult validateFleetInitConfig(const FleetInitConfig &config)
             || device.bed_limit_centi_c > 50000) {
             result.addError("temperature limit is out of range");
         }
-        if (device.low_filament_threshold_mg > 50000000u) {
-            result.addError("low_filament_threshold_mg is out of range");
+        if (device.initial_filament_mg > 50000000u
+            || device.initial_filament_mg <= device.low_filament_threshold_mg) {
+            result.addError("initial_filament_mg must exceed low_filament_threshold_mg and be <= 50000000");
         }
     }
     return result;
@@ -62,6 +82,9 @@ ValidationResult validateCommandEvidence(const CommandStateEvidence &evidence)
     if (evidence.exec_status > CommandExecStatus::Expired) {
         result.addError("evidence exec_status is unknown");
     }
+    if (evidence.device_state > DeviceState::Stopping) {
+        result.addError("evidence device_state is unknown");
+    }
     return result;
 }
 
@@ -70,6 +93,10 @@ ValidationResult validateTelemetrySample(const TelemetrySample &sample)
     ValidationResult result;
     if (sample.device_id == 0) {
         result.addError("device_id must be non-zero");
+    }
+    // sample_seq == 0 is the cold-start snapshot, before the first sample.
+    if (sample.device_state > DeviceState::Stopping) {
+        result.addError("device_state is unknown");
     }
     if (sample.hotend_temperature_centi_c < -5000
         || sample.hotend_temperature_centi_c > 50000) {
@@ -108,18 +135,36 @@ ValidationResult validateTelemetrySample(const TelemetrySample &sample)
     return result;
 }
 
+bool samplesHaveSameSourceFacts(TelemetrySample a, TelemetrySample b)
+{
+    a.recv_real_utc_ms = 0;
+    b.recv_real_utc_ms = 0;
+    return a == b;
+}
+
+bool validHeartbeatItem(const HeartbeatItem &item)
+{
+    return item.device_id != 0 && item.device_state <= DeviceState::Stopping
+        && isValidFaultMask(item.fault_mask);
+}
+
+bool validChunkHeader(const ChunkHeader &header)
+{
+    return header.chunk_count >= 1 && header.chunk_count <= kCandidateMaxChunkCount
+        && header.chunk_index < header.chunk_count;
+}
+
 ValidationResult validateFreshSnapshotItem(const FreshSnapshotItem &item)
 {
-    ValidationResult result;
-    if (item.heartbeat.device_id != item.latest_sample.device_id) {
-        result.addError("heartbeat and latest_sample device_id must match");
+    ValidationResult result = validateTelemetrySample(item.latest_sample);
+    if (!validHeartbeatItem(item.heartbeat)
+        || item.heartbeat.device_id != item.latest_sample.device_id) {
+        result.addError("invalid or mismatched snapshot heartbeat");
     }
-    const ValidationResult sampleResult = validateTelemetrySample(item.latest_sample);
-    result.ok = result.ok && sampleResult.ok;
-    result.errors.insert(result.errors.end(), sampleResult.errors.begin(),
-                         sampleResult.errors.end());
-    if (!isValidFaultMask(item.heartbeat.fault_mask)) {
-        result.addError("heartbeat fault_mask contains an unknown bit");
+    const auto seq = item.latest_sample.sample_seq;
+    if (item.heartbeat.last_sample_seq != seq || seq == UINT64_MAX
+        || item.live_start_seq != seq + 1) {
+        result.addError("inconsistent snapshot sequence boundary");
     }
     return result;
 }

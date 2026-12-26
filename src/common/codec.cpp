@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <sstream>
+#include <utility>
 
 namespace fdm::common {
 
@@ -182,12 +183,12 @@ bool readHeartbeatItem(ByteReader *reader, HeartbeatItem *item)
         || !reader->get8(&alive)) {
         return false;
     }
-    if (!isValidFaultMask(item->fault_mask)) {
+    if (alive > 1) {
         return false;
     }
     item->device_state = static_cast<DeviceState>(state);
     item->alive_flag = alive != 0;
-    return true;
+    return validHeartbeatItem(*item);
 }
 
 void writeSample(ByteWriter *writer, const TelemetrySample &sample);
@@ -210,16 +211,17 @@ bool readFreshSnapshotItem(ByteReader *reader, FreshSnapshotItem *item)
 
 void writeChunk(ByteWriter *writer, const ChunkHeader &chunk)
 {
-    writeBatchId(writer, chunk.batch_id);
+    writeBatchId(writer, chunk.chunk_set_id);
     writer->put32(chunk.chunk_index);
     writer->put32(chunk.chunk_count);
 }
 
 bool readChunk(ByteReader *reader, ChunkHeader *chunk)
 {
-    return readBatchId(reader, &chunk->batch_id)
+    return readBatchId(reader, &chunk->chunk_set_id)
         && reader->get32(&chunk->chunk_index)
-        && reader->get32(&chunk->chunk_count);
+        && reader->get32(&chunk->chunk_count)
+        && validChunkHeader(*chunk);
 }
 
 bool writeEvidence(ByteWriter *writer, const CommandStateEvidence &evidence)
@@ -400,8 +402,8 @@ bool validateHeader(const FrameHeader &header, std::string *detail)
     if (header.magic != kFrameMagic) {
         return fail("bad magic");
     }
-    if (header.proto_major != kProtocolMajor) {
-        return fail("unsupported protocol major");
+    if (header.proto_major != kProtocolMajor || header.proto_minor != kProtocolMinor) {
+        return fail("unsupported protocol version");
     }
     if (header.channel_role != ChannelRole::Ctrl
         && header.channel_role != ChannelRole::Data) {
@@ -432,7 +434,6 @@ std::vector<std::uint8_t> encodeFrame(const Frame &frame)
     }
     FrameHeader header = frame.header;
     header.magic = kFrameMagic;
-    header.proto_major = kProtocolMajor;
     header.payload_len = static_cast<std::uint32_t>(frame.payload.size());
     if (!validateHeader(header, nullptr)) {
         return {};
@@ -546,12 +547,12 @@ DecodeError decodeFrame(std::span<const std::uint8_t> bytes,
         return DecodeError::NeedMoreData;
     }
 
-    if (header.proto_major != kProtocolMajor) {
+    if (header.proto_major != kProtocolMajor || header.proto_minor != kProtocolMinor) {
         if (consumed != nullptr) {
             *consumed = totalBytes;
         }
         if (detail != nullptr) {
-            *detail = "unsupported protocol major";
+            *detail = "unsupported protocol version";
         }
         return DecodeError::BadVersion;
     }
@@ -660,6 +661,167 @@ bool decodeMessage(std::span<const std::uint8_t> bytes, Message *message)
     return true;
 }
 
+namespace {
+
+bool validParams(CommandType type, const CommandParams &params)
+{
+    switch (type) {
+    case CommandType::InjectFault:
+    case CommandType::ClearFault: {
+        const auto *p = std::get_if<FaultCommandParams>(&params);
+        return p && (p->fault == FaultBit::HotendOverTemperature
+            || p->fault == FaultBit::FilamentRunout
+            || p->fault == FaultBit::HeaterFailure || p->fault == FaultBit::MotorStall);
+    }
+    case CommandType::InsertJob: {
+        const auto *p = std::get_if<InsertJobCommandParams>(&params);
+        return p && p->job_id && p->total_layers && p->layer_duration_s
+            && p->estimated_filament_mg;
+    }
+    case CommandType::CancelJob: {
+        const auto *p = std::get_if<CancelJobCommandParams>(&params);
+        return p && p->job_id;
+    }
+    case CommandType::SetSpeedMultiplier: {
+        const auto *p = std::get_if<SetSpeedCommandParams>(&params);
+        return p && (p->speed_multiplier_centi == 100 || p->speed_multiplier_centi == 1000);
+    }
+    }
+    return false;
+}
+
+bool validCommandTarget(const CmdRequestPayload &request)
+{
+    if (request.cmd_type == CommandType::SetSpeedMultiplier) {
+        return request.target_scope == CommandScope::Fleet && request.device_id == 0;
+    }
+    return request.target_scope == CommandScope::SingleDevice && request.device_id != 0;
+}
+
+bool validGap(const TelemetryGapNoticePayload &gap)
+{
+    return gap.device_id != 0 && gap.missing_seq_from <= gap.missing_seq_to
+        && gap.reason >= GapReason::Backpressure && gap.reason <= GapReason::QueueLimit;
+}
+
+bool validAck(const CmdAckPayload &ack)
+{
+    return ack.cmd_id != 0 && ack.cmd_id == ack.evidence.cmd_id
+        && ack.exec_status == ack.evidence.exec_status
+        && ack.applied_device_version == ack.evidence.applied_device_version
+        && ack.applied_global_control_version == ack.evidence.applied_global_control_version;
+}
+
+bool validQueryResponse(const CmdQueryRespPayload &response)
+{
+    if (response.cmd_id == 0 || response.query_status > CmdQueryStatus::EvidenceExpired) {
+        return false;
+    }
+    return response.query_status == CmdQueryStatus::Found
+        ? response.cmd_id == response.evidence.cmd_id
+        : response.evidence == CommandStateEvidence{};
+}
+
+} // namespace
+
+std::vector<std::uint8_t> encodeCommandParams(CommandType type, const CommandParams &params)
+{
+    if (!validParams(type, params)) {
+        return {};
+    }
+    ByteWriter writer;
+    switch (type) {
+    case CommandType::InjectFault:
+    case CommandType::ClearFault:
+        writer.put32(faultMask(std::get<FaultCommandParams>(params).fault));
+        break;
+    case CommandType::InsertJob: {
+        const auto &job = std::get<InsertJobCommandParams>(params);
+        writer.put64(job.job_id);
+        writer.put32(job.total_layers);
+        writer.put32(job.layer_duration_s);
+        writer.put32(job.estimated_filament_mg);
+        break;
+    }
+    case CommandType::CancelJob:
+        writer.put64(std::get<CancelJobCommandParams>(params).job_id);
+        break;
+    case CommandType::SetSpeedMultiplier:
+        writer.put32(std::get<SetSpeedCommandParams>(params).speed_multiplier_centi);
+        break;
+    }
+    return writer.data;
+}
+
+bool decodeCommandParams(CommandType type, std::span<const std::uint8_t> bytes,
+                         CommandParams *params)
+{
+    if (!params) {
+        return false;
+    }
+    ByteReader reader(bytes);
+    CommandParams parsed;
+    switch (type) {
+    case CommandType::InjectFault:
+    case CommandType::ClearFault: {
+        std::uint32_t bit = 0;
+        if (!reader.get32(&bit)) {
+            return false;
+        }
+        parsed = FaultCommandParams{static_cast<FaultBit>(bit)};
+        break;
+    }
+    case CommandType::InsertJob: {
+        InsertJobCommandParams job;
+        if (!reader.get64(&job.job_id) || !reader.get32(&job.total_layers)
+            || !reader.get32(&job.layer_duration_s) || !reader.get32(&job.estimated_filament_mg)) {
+            return false;
+        }
+        parsed = job;
+        break;
+    }
+    case CommandType::CancelJob: {
+        CancelJobCommandParams job;
+        if (!reader.get64(&job.job_id)) {
+            return false;
+        }
+        parsed = job;
+        break;
+    }
+    case CommandType::SetSpeedMultiplier: {
+        SetSpeedCommandParams speed;
+        if (!reader.get32(&speed.speed_multiplier_centi)) {
+            return false;
+        }
+        parsed = speed;
+        break;
+    }
+    default:
+        return false;
+    }
+    if (!reader.atEnd() || !validParams(type, parsed)) {
+        return false;
+    }
+    *params = parsed;
+    return true;
+}
+
+std::vector<std::uint8_t> encodeCanonicalCommandDigestInput(const CmdRequestPayload &request)
+{
+    CommandParams parsed;
+    if (!validCommandTarget(request)
+        || !decodeCommandParams(request.cmd_type, request.params, &parsed)) {
+        return {};
+    }
+    ByteWriter writer;
+    writer.put8(static_cast<std::uint8_t>(request.target_scope));
+    writer.put32(request.device_id);
+    writer.put8(static_cast<std::uint8_t>(request.cmd_type));
+    writer.put32(static_cast<std::uint32_t>(request.params.size()));
+    writer.putBytes(request.params);
+    return writer.data;
+}
+
 std::vector<std::uint8_t> encodeTypedMessage(const TypedMessage &message)
 {
     ByteWriter writer;
@@ -710,7 +872,7 @@ std::vector<std::uint8_t> encodeTypedMessage(const TypedMessage &message)
         writer.put32(body->global_control_version);
         writer.put32(static_cast<std::uint32_t>(body->items.size()));
         for (const HeartbeatItem &item : body->items) {
-            if (!isValidFaultMask(item.fault_mask)) {
+            if (!validHeartbeatItem(item)) {
                 return {};
             }
             writeHeartbeatItem(&writer, item);
@@ -719,24 +881,23 @@ std::vector<std::uint8_t> encodeTypedMessage(const TypedMessage &message)
     }
     case MsgType::CmdRequest: {
         const auto *body = std::get_if<CmdRequestPayload>(&message.body);
-        if (body == nullptr
+        if (body == nullptr || body->cmd_id == 0
             || !fitsPayload(ChannelRole::Ctrl, kCmdRequestFixedBytes,
                             1, body->params.size())) {
             return {};
         }
+        const auto canonical = encodeCanonicalCommandDigestInput(*body);
+        if (canonical.empty()) {
+            return {};
+        }
         writer.put64(body->cmd_id);
-        writer.put8(static_cast<std::uint8_t>(body->target_scope));
-        writer.put32(body->device_id);
-        writer.put8(static_cast<std::uint8_t>(body->cmd_type));
-        writer.put32(static_cast<std::uint32_t>(body->params.size()));
-        writer.putBytes(body->params);
+        writer.putBytes(canonical);
         writer.putBytes(body->param_digest);
         break;
     }
     case MsgType::CmdAck: {
         const auto *body = std::get_if<CmdAckPayload>(&message.body);
-        if (body == nullptr || body->cmd_id != body->evidence.cmd_id
-            || body->exec_status != body->evidence.exec_status) {
+        if (body == nullptr || !validAck(*body)) {
             return {};
         }
         writer.put64(body->cmd_id);
@@ -750,7 +911,7 @@ std::vector<std::uint8_t> encodeTypedMessage(const TypedMessage &message)
     }
     case MsgType::CmdQueryReq: {
         const auto *body = std::get_if<CmdQueryReqPayload>(&message.body);
-        if (body == nullptr) {
+        if (body == nullptr || body->cmd_id == 0) {
             return {};
         }
         writer.put64(body->cmd_id);
@@ -759,9 +920,7 @@ std::vector<std::uint8_t> encodeTypedMessage(const TypedMessage &message)
     }
     case MsgType::CmdQueryResp: {
         const auto *body = std::get_if<CmdQueryRespPayload>(&message.body);
-        if (body == nullptr
-            || (body->query_status == CmdQueryStatus::Found
-                && body->cmd_id != body->evidence.cmd_id)) {
+        if (body == nullptr || !validQueryResponse(*body)) {
             return {};
         }
         writer.put64(body->cmd_id);
@@ -783,7 +942,7 @@ std::vector<std::uint8_t> encodeTypedMessage(const TypedMessage &message)
     }
     case MsgType::FreshSnapshot: {
         const auto *body = std::get_if<FreshSnapshotPayload>(&message.body);
-        if (body == nullptr
+        if (body == nullptr || !validChunkHeader(body->chunk)
             || !fitsPayload(ChannelRole::Data, kChunkBatchFixedBytes,
                             kFreshSnapshotItemWireBytes, body->items.size())) {
             return {};
@@ -814,14 +973,15 @@ std::vector<std::uint8_t> encodeTypedMessage(const TypedMessage &message)
         } else {
             return {};
         }
-        if (!fitsPayload(ChannelRole::Data, kChunkBatchFixedBytes,
+        if (!validChunkHeader(*chunk)
+            || !fitsPayload(ChannelRole::Data, kChunkBatchFixedBytes,
                          kTelemetrySampleWireBytes, samples->size())) {
             return {};
         }
         writeChunk(&writer, *chunk);
         writer.put32(static_cast<std::uint32_t>(samples->size()));
         for (const TelemetrySample &sample : *samples) {
-            if (!validateTelemetrySample(sample).ok) {
+            if (sample.sample_seq == 0 || !validateTelemetrySample(sample).ok) {
                 return {};
             }
             writeSample(&writer, sample);
@@ -830,7 +990,7 @@ std::vector<std::uint8_t> encodeTypedMessage(const TypedMessage &message)
     }
     case MsgType::TelemetryGapNotice: {
         const auto *body = std::get_if<TelemetryGapNoticePayload>(&message.body);
-        if (body == nullptr) {
+        if (body == nullptr || !validGap(*body)) {
             return {};
         }
         writeBatchId(&writer, body->run_batch_id);
@@ -855,7 +1015,8 @@ bool decodeTypedMessage(MsgType type, std::span<const std::uint8_t> bytes,
         return false;
     }
     ByteReader reader(bytes);
-    message->type = type;
+    TypedMessage decoded;
+    decoded.type = type;
     switch (type) {
     case MsgType::HelloReq: {
         HelloReqPayload body;
@@ -865,7 +1026,7 @@ bool decodeTypedMessage(MsgType type, std::span<const std::uint8_t> bytes,
             || !reader.getBytes(body.instance_token)) {
             return false;
         }
-        message->body = body;
+        decoded.body = std::move(body);
         break;
     }
     case MsgType::HelloAck: {
@@ -876,7 +1037,7 @@ bool decodeTypedMessage(MsgType type, std::span<const std::uint8_t> bytes,
             || !reader.getBytes(body.instance_token)) {
             return false;
         }
-        message->body = body;
+        decoded.body = std::move(body);
         break;
     }
     case MsgType::ErrorNack: {
@@ -889,7 +1050,7 @@ bool decodeTypedMessage(MsgType type, std::span<const std::uint8_t> bytes,
         }
         body.error_code = static_cast<ErrorCode>(error);
         body.rejected_type = static_cast<MsgType>(rejected);
-        message->body = body;
+        decoded.body = std::move(body);
         break;
     }
     case MsgType::HeartbeatBatch: {
@@ -910,7 +1071,7 @@ bool decodeTypedMessage(MsgType type, std::span<const std::uint8_t> bytes,
             }
             body.items.push_back(item);
         }
-        message->body = body;
+        decoded.body = std::move(body);
         break;
     }
     case MsgType::CmdRequest: {
@@ -927,15 +1088,18 @@ bool decodeTypedMessage(MsgType type, std::span<const std::uint8_t> bytes,
         }
         body.target_scope = static_cast<CommandScope>(scope);
         body.cmd_type = static_cast<CommandType>(command);
-        if (parameterSize > reader.remaining()
-            || reader.remaining() - parameterSize < body.param_digest.size()) {
+        if (body.cmd_id == 0 || !validCommandTarget(body) || parameterSize > 20
+            || parameterSize > reader.remaining()
+            || reader.remaining() - parameterSize != body.param_digest.size()) {
             return false;
         }
         body.params.resize(parameterSize);
-        if (!reader.getBytes(body.params) || !reader.getBytes(body.param_digest)) {
+        CommandParams params;
+        if (!reader.getBytes(body.params) || !reader.getBytes(body.param_digest)
+            || !decodeCommandParams(body.cmd_type, body.params, &params)) {
             return false;
         }
-        message->body = body;
+        decoded.body = std::move(body);
         break;
     }
     case MsgType::CmdAck: {
@@ -949,20 +1113,19 @@ bool decodeTypedMessage(MsgType type, std::span<const std::uint8_t> bytes,
             return false;
         }
         body.exec_status = static_cast<CommandExecStatus>(status);
-        if (body.cmd_id != body.evidence.cmd_id
-            || body.exec_status != body.evidence.exec_status) {
+        if (!validAck(body)) {
             return false;
         }
-        message->body = body;
+        decoded.body = std::move(body);
         break;
     }
     case MsgType::CmdQueryReq: {
         CmdQueryReqPayload body;
-        if (!reader.get64(&body.cmd_id)
+        if (!reader.get64(&body.cmd_id) || body.cmd_id == 0
             || !readBatchId(&reader, &body.run_batch_id)) {
             return false;
         }
-        message->body = body;
+        decoded.body = std::move(body);
         break;
     }
     case MsgType::CmdQueryResp: {
@@ -975,11 +1138,10 @@ bool decodeTypedMessage(MsgType type, std::span<const std::uint8_t> bytes,
             return false;
         }
         body.query_status = static_cast<CmdQueryStatus>(status);
-        if (body.query_status == CmdQueryStatus::Found
-            && body.cmd_id != body.evidence.cmd_id) {
+        if (!validQueryResponse(body)) {
             return false;
         }
-        message->body = body;
+        decoded.body = std::move(body);
         break;
     }
     case MsgType::ShutdownNotice: {
@@ -989,7 +1151,7 @@ bool decodeTypedMessage(MsgType type, std::span<const std::uint8_t> bytes,
             return false;
         }
         body.reason = static_cast<ShutdownReason>(reason);
-        message->body = body;
+        decoded.body = std::move(body);
         break;
     }
     case MsgType::FreshSnapshot: {
@@ -1007,7 +1169,7 @@ bool decodeTypedMessage(MsgType type, std::span<const std::uint8_t> bytes,
             }
             body.items.push_back(item);
         }
-        message->body = body;
+        decoded.body = std::move(body);
         break;
     }
     case MsgType::TelemetryBatch:
@@ -1022,23 +1184,23 @@ bool decodeTypedMessage(MsgType type, std::span<const std::uint8_t> bytes,
             body.chunk = chunk;
             for (std::uint32_t index = 0; index < count; ++index) {
                 TelemetrySample sample;
-                if (!readSample(&reader, &sample)) {
+                if (!readSample(&reader, &sample) || sample.sample_seq == 0) {
                     return false;
                 }
                 body.samples.push_back(sample);
             }
-            message->body = body;
+            decoded.body = std::move(body);
         } else {
             BackfillBatchPayload body;
             body.chunk = chunk;
             for (std::uint32_t index = 0; index < count; ++index) {
                 TelemetrySample sample;
-                if (!readSample(&reader, &sample)) {
+                if (!readSample(&reader, &sample) || sample.sample_seq == 0) {
                     return false;
                 }
                 body.samples.push_back(sample);
             }
-            message->body = body;
+            decoded.body = std::move(body);
         }
         break;
     }
@@ -1054,13 +1216,81 @@ bool decodeTypedMessage(MsgType type, std::span<const std::uint8_t> bytes,
             return false;
         }
         body.reason = static_cast<GapReason>(reason);
-        message->body = body;
+        if (!validGap(body)) {
+            return false;
+        }
+        decoded.body = std::move(body);
         break;
     }
     default:
         return false;
     }
-    return reader.atEnd();
+    if (!reader.atEnd()) {
+        return false;
+    }
+    *message = std::move(decoded);
+    return true;
+}
+
+bool validateFrameAndBody(const FrameHeader &header, const TypedMessage &message,
+                          ChannelRole boundSocketRole)
+{
+    if (!validateHeader(header) || header.channel_role != boundSocketRole
+        || header.msg_type != message.type) {
+        return false;
+    }
+    const bool chunked = (header.flags & kFlagChunked) != 0;
+    if (const auto *body = std::get_if<FreshSnapshotPayload>(&message.body)) {
+        return message.type == MsgType::FreshSnapshot && validChunkHeader(body->chunk)
+            && chunked == (body->chunk.chunk_count > 1);
+    }
+    if (const auto *body = std::get_if<TelemetryBatchPayload>(&message.body)) {
+        return message.type == MsgType::TelemetryBatch && validChunkHeader(body->chunk)
+            && chunked == (body->chunk.chunk_count > 1);
+    }
+    if (const auto *body = std::get_if<BackfillBatchPayload>(&message.body)) {
+        return message.type == MsgType::BackfillBatch && validChunkHeader(body->chunk)
+            && chunked == (body->chunk.chunk_count > 1);
+    }
+    if (chunked) {
+        return false;
+    }
+    switch (message.type) {
+    case MsgType::HelloReq: {
+        const auto *hello = std::get_if<HelloReqPayload>(&message.body);
+        return hello && header.channel_gen != 0 && hello->requested_gen == header.channel_gen;
+    }
+    case MsgType::HelloAck: {
+        const auto *hello = std::get_if<HelloAckPayload>(&message.body);
+        return hello && header.channel_gen != 0 && hello->confirmed_gen == header.channel_gen;
+    }
+    case MsgType::CmdQueryReq: {
+        const auto *query = std::get_if<CmdQueryReqPayload>(&message.body);
+        return query && query->cmd_id != 0 && query->run_batch_id == header.run_batch_id;
+    }
+    case MsgType::TelemetryGapNotice: {
+        const auto *gap = std::get_if<TelemetryGapNoticePayload>(&message.body);
+        return gap && gap->run_batch_id == header.run_batch_id && validGap(*gap);
+    }
+    case MsgType::ErrorNack: return std::holds_alternative<ErrorNackPayload>(message.body);
+    case MsgType::HeartbeatBatch: return std::holds_alternative<HeartbeatBatchPayload>(message.body);
+    case MsgType::CmdRequest: return std::holds_alternative<CmdRequestPayload>(message.body);
+    case MsgType::CmdAck: return std::holds_alternative<CmdAckPayload>(message.body);
+    case MsgType::CmdQueryResp: return std::holds_alternative<CmdQueryRespPayload>(message.body);
+    case MsgType::ShutdownNotice: return std::holds_alternative<ShutdownNoticePayload>(message.body);
+    default: return false;
+    }
+}
+
+std::vector<std::uint8_t> encodeFrame(const FrameHeader &header,
+                                      const std::vector<std::uint8_t> &payload)
+{
+    TypedMessage message;
+    if (!decodeTypedMessage(header.msg_type, payload, &message)
+        || !validateFrameAndBody(header, message, header.channel_role)) {
+        return {};
+    }
+    return encodeFrame(Frame{header, payload});
 }
 
 std::size_t computeMaxSamplesPerFrame(std::size_t fixedBytes,
@@ -1082,29 +1312,66 @@ std::size_t computeMaxSamplesPerFrame(std::size_t fixedBytes,
     return (maxPayload - fixedBytes) / sampleBytes;
 }
 
+std::vector<FrameEvent> FrameDecoder::parse(std::span<const std::uint8_t> bytes, bool online)
+{
+    std::vector<FrameEvent> events;
+    if (stopped_) {
+        return events;
+    }
+    buffer_.insert(buffer_.end(), bytes.begin(), bytes.end());
+    std::size_t cursor = 0;
+    while (buffer_.size() - cursor >= kFrameHeaderBytes) {
+        const auto pending = std::span<const std::uint8_t>(buffer_).subspan(cursor);
+        FrameEvent event;
+        std::size_t consumed = 0;
+        DecodeIssue &issue = event.issue;
+        issue.offset = offset_ + cursor;
+        issue.error = decodeFrame(pending, &event.frame, &consumed, &issue.detail);
+        if (issue.error == DecodeError::NeedMoreData) {
+            break;
+        }
+        if (issue.error == DecodeError::BadMagic) {
+            ++cursor;
+            if (in_bad_magic_) {
+                continue;
+            }
+            in_bad_magic_ = true;
+        } else {
+            in_bad_magic_ = false;
+            issue.has_message_type = true;
+            issue.received_type = static_cast<MsgType>(pending[7]);
+            // A one-byte role mismatch has no trusted frame boundary.
+            const bool untrustedLength = issue.error == DecodeError::BadLength
+                || (issue.error == DecodeError::ChannelRoleMismatch && consumed == 1);
+            if (online && untrustedLength) {
+                stopped_ = true;
+                event.disconnect = true;
+                events.push_back(std::move(event));
+                break; // Preserve the fault and all following bytes until reset.
+            }
+            cursor += consumed;
+        }
+        events.push_back(std::move(event));
+    }
+    offset_ += cursor;
+    buffer_.erase(buffer_.begin(), buffer_.begin() + cursor);
+    return events;
+}
+
+std::vector<FrameEvent> FrameDecoder::pushOnline(std::span<const std::uint8_t> bytes)
+{
+    return parse(bytes, true);
+}
+
 std::vector<Frame> FrameDecoder::push(std::span<const std::uint8_t> bytes)
 {
-    buffer_.insert(buffer_.end(), bytes.begin(), bytes.end());
     std::vector<Frame> frames;
-    while (true) {
-        if (buffer_.size() < kFrameHeaderBytes) {
-            break;
-        }
-        Frame frame;
-        std::size_t consumed = 0;
-        std::string detail;
-        const DecodeError error = decodeFrame(buffer_, &frame, &consumed, &detail);
-        if (error == DecodeError::NeedMoreData) {
-            break;
-        }
-        const std::size_t safeConsumed = consumed == 0 ? 1 : consumed;
-        if (error == DecodeError::None) {
-            frames.push_back(frame);
+    for (FrameEvent &event : parse(bytes, false)) {
+        if (event.issue.error == DecodeError::None) {
+            frames.push_back(std::move(event.frame));
         } else {
-            issues_.push_back({error, 0, detail});
+            issues_.push_back(std::move(event.issue));
         }
-        buffer_.erase(buffer_.begin(),
-                      buffer_.begin() + std::min(safeConsumed, buffer_.size()));
     }
     return frames;
 }
@@ -1123,6 +1390,9 @@ void FrameDecoder::reset()
 {
     buffer_.clear();
     issues_.clear();
+    offset_ = 0;
+    in_bad_magic_ = false;
+    stopped_ = false;
 }
 
 } // namespace fdm::common

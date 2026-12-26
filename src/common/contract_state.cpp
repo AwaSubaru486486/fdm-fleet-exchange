@@ -1,232 +1,210 @@
 #include "contract_state.h"
 
 #include <algorithm>
+#include <set>
+#include <tuple>
 
 namespace fdm::common {
 
-namespace {
-
-bool validChunkHeader(const ChunkHeader &header)
+bool DataGeneration::matches(const BatchId &batchId, std::uint32_t gen) const
 {
-    return header.chunk_count >= 1
-        && header.chunk_count <= kCandidateMaxChunkCount
-        && header.chunk_index < header.chunk_count;
+    return batch_bound && batchId == active_batch_id && gen != 0 && gen == active_data_gen;
 }
 
-} // namespace
-
-ChunkResult ChunkReassembler::accept(
-    MsgType type, const ChunkHeader &header, std::uint32_t channelGen,
-    std::span<const std::uint8_t> payload)
+bool DataGeneration::canConfirm(const BatchId &batchId, std::uint32_t gen) const
 {
-    ChunkResult result;
-    if (!validChunkHeader(header)) {
-        result.rejected = true;
-        result.detail = "invalid chunk index or count";
+    return gen != 0 && gen >= active_data_gen && (!batch_bound || batchId == active_batch_id);
+}
+
+bool SampleBatchReassembler::confirmDataGeneration(const BatchId &batchId, std::uint32_t gen)
+{
+    if (!context_.canConfirm(batchId, gen)) {
+        return false;
+    }
+    if (!context_.matches(batchId, gen)) {
+        expireAll();
+        context_ = {batchId, gen, true};
+    }
+    return true;
+}
+
+void SampleBatchReassembler::resetForBatch(const BatchId &newBatchId)
+{
+    expireAll();
+    context_ = {newBatchId, 0, true};
+}
+
+void SampleBatchReassembler::expireAll()
+{
+    entries_.clear();
+    pending_samples_ = 0;
+}
+
+SampleBatchResult SampleBatchReassembler::accept(
+    const BatchId &batchId, std::uint32_t channelGen, const TelemetryBatchPayload &fragment)
+{
+    return acceptSamples(batchId, channelGen, MsgType::TelemetryBatch, fragment.chunk, fragment.samples);
+}
+
+SampleBatchResult SampleBatchReassembler::accept(
+    const BatchId &batchId, std::uint32_t channelGen, const BackfillBatchPayload &fragment)
+{
+    return acceptSamples(batchId, channelGen, MsgType::BackfillBatch, fragment.chunk, fragment.samples);
+}
+
+SampleBatchResult SampleBatchReassembler::acceptSamples(
+    const BatchId &batchId, std::uint32_t channelGen, MsgType type,
+    const ChunkHeader &header, const std::vector<TelemetrySample> &samples)
+{
+    SampleBatchResult result;
+    result.type = type;
+    result.rejected = true;
+    if (!context_.matches(batchId, channelGen) || !validChunkHeader(header)
+        || samples.size() > computeMaxSamplesPerFrame(kChunkBatchFixedBytes, kTelemetrySampleWireBytes)) {
         return result;
     }
-    Key key;
-    key.type = type;
-    key.batch = header.batch_id;
+    const auto key = std::make_pair(type, header.chunk_set_id);
     auto found = entries_.find(key);
     const bool newSet = found == entries_.end();
-    if (newSet) {
-        const auto knownGeneration = generation_by_key_.find(key);
-        if (knownGeneration != generation_by_key_.end()
-            && channelGen < knownGeneration->second) {
-            result.rejected = true;
-            result.detail = "old chunk generation";
-            return result;
-        }
-    } else {
+    const auto index = header.chunk_index;
+    if (!newSet) {
         const Entry &pending = found->second;
-        if (pending.channel_gen != channelGen
-            || pending.chunk_count != header.chunk_count) {
-            result.rejected = true;
-            result.detail = "chunk generation or count mismatch";
+        if (pending.chunks.size() != header.chunk_count) {
             return result;
         }
-        if (pending.received[header.chunk_index]) {
-            result.accepted = true;
-            result.duplicate = true;
-            result.detail = "duplicate chunk";
+        if (pending.received[index]) {
+            result.duplicate = pending.chunks[index] == samples;
+            result.accepted = result.duplicate;
+            result.rejected = !result.duplicate;
             return result;
         }
     }
-    // Reject before allocating or changing the pending set. A retransmission
-    // above never consumes the same budget twice.
     if ((newSet && entries_.size() >= kCandidateMaxPendingChunkSets)
-        || payload.size() > kCandidateMaxReassemblyBytes - pending_bytes_) {
-        result.rejected = true;
-        result.detail = "chunk reassembly limit exceeded";
+        || samples.size() > kCandidateMaxPendingSamples - pending_samples_) {
         return result;
+    }
+    for (const auto &sample : samples) {
+        if (sample.sample_seq == 0 || !validateTelemetrySample(sample).ok) {
+            return result;
+        }
     }
     if (newSet) {
         Entry entry;
-        entry.channel_gen = channelGen;
-        entry.chunk_count = header.chunk_count;
         entry.chunks.resize(header.chunk_count);
-        entry.received.assign(header.chunk_count, false);
+        entry.received.resize(header.chunk_count);
         found = entries_.emplace(key, std::move(entry)).first;
     }
-
     Entry &entry = found->second;
-    entry.chunks[header.chunk_index].assign(payload.begin(), payload.end());
-    pending_bytes_ += payload.size();
-    entry.received[header.chunk_index] = true;
+    entry.chunks[index] = samples;
+    entry.received[index] = true;
+    pending_samples_ += samples.size();
     result.accepted = true;
-    const bool complete = std::all_of(
-        entry.received.begin(), entry.received.end(),
-        [](bool received) { return received; });
-    if (!complete) {
-        result.detail = "chunk set is incomplete";
+    result.rejected = false;
+    if (std::find(entry.received.begin(), entry.received.end(), false) != entry.received.end()) {
         return result;
     }
-
-    result.complete = true;
-    for (const std::vector<std::uint8_t> &chunk : entry.chunks) {
-        result.payload.insert(result.payload.end(), chunk.begin(), chunk.end());
+    for (const auto &part : entry.chunks) {
+        result.samples.insert(result.samples.end(), part.begin(), part.end());
     }
-    pending_bytes_ -= result.payload.size();
-    generation_by_key_[key] = entry.channel_gen;
+    pending_samples_ -= result.samples.size();
     entries_.erase(found);
+    result.complete = true;
     return result;
 }
 
-void ChunkReassembler::expireAll()
+bool FreshSnapshotReassembler::confirmDataGeneration(const BatchId &batchId, std::uint32_t gen)
 {
-    for (const auto &entry : entries_) {
-        generation_by_key_[entry.first] = entry.second.channel_gen;
+    if (!context_.canConfirm(batchId, gen)) {
+        return false;
     }
-    expired_count_ += entries_.size();
-    entries_.clear();
-    pending_bytes_ = 0;
+    if (!context_.matches(batchId, gen)) {
+        expireAll();
+        context_ = {batchId, gen, true};
+    }
+    return true;
 }
 
-void ChunkReassembler::reset()
+void FreshSnapshotReassembler::resetForBatch(const BatchId &newBatchId)
+{
+    expireAll();
+    context_ = {newBatchId, 0, true};
+}
+
+void FreshSnapshotReassembler::expireAll()
 {
     entries_.clear();
-    generation_by_key_.clear();
-    pending_bytes_ = 0;
-    expired_count_ = 0;
-}
-
-std::size_t ChunkReassembler::pendingCount() const
-{
-    return entries_.size();
-}
-
-std::size_t ChunkReassembler::expiredCount() const
-{
-    return expired_count_;
+    pending_items_ = 0;
+    ready_ = false;
 }
 
 FreshSnapshotResult FreshSnapshotReassembler::accept(
-    const FreshSnapshotPayload &fragment, std::uint32_t channelGen)
+    const BatchId &batchId, std::uint32_t channelGen, const FreshSnapshotPayload &fragment)
 {
     FreshSnapshotResult result;
-    const ChunkHeader &header = fragment.chunk;
-    if (!validChunkHeader(header)) {
-        result.rejected = true;
-        result.detail = "invalid snapshot chunk index or count";
+    result.rejected = true;
+    const auto &header = fragment.chunk;
+    if (!context_.matches(batchId, channelGen) || !validChunkHeader(header)
+        || fragment.items.size() > computeMaxSamplesPerFrame(kChunkBatchFixedBytes, kFreshSnapshotItemWireBytes)) {
         return result;
     }
-    Key key;
-    key.batch = header.batch_id;
-    auto found = entries_.find(key);
+    auto found = entries_.find(header.chunk_set_id);
     const bool newSet = found == entries_.end();
-    if (newSet) {
-        const auto knownGeneration = generation_by_key_.find(key);
-        if (knownGeneration != generation_by_key_.end()
-            && channelGen < knownGeneration->second) {
-            result.rejected = true;
-            result.detail = "old snapshot generation";
-            return result;
-        }
-    } else {
+    const auto index = header.chunk_index;
+    if (!newSet) {
         const Entry &pending = found->second;
-        if (pending.channel_gen != channelGen
-            || pending.chunk_count != header.chunk_count) {
-            result.rejected = true;
-            result.detail = "snapshot generation or count mismatch";
+        if (pending.chunks.size() != header.chunk_count) {
             return result;
         }
-        if (pending.received[header.chunk_index]) {
-            result.accepted = true;
-            result.duplicate = true;
-            result.detail = "duplicate snapshot chunk";
+        if (pending.received[index]) {
+            result.duplicate = pending.chunks[index] == fragment.items;
+            result.accepted = result.duplicate;
+            result.rejected = !result.duplicate;
             return result;
         }
     }
     if ((newSet && entries_.size() >= kCandidateMaxPendingChunkSets)
         || fragment.items.size() > kCandidateMaxSnapshotItems - pending_items_) {
-        result.rejected = true;
-        result.detail = "snapshot reassembly limit exceeded";
         return result;
     }
-    for (const FreshSnapshotItem &item : fragment.items) {
-        if (!validateFreshSnapshotItem(item).ok) {
-            result.rejected = true;
-            result.detail = "invalid snapshot item";
+    // Validate the whole fragment before committing any of its items.
+    std::set<std::uint32_t> devices;
+    if (!newSet) {
+        for (const auto &part : found->second.chunks) {
+            for (const auto &item : part) {
+                devices.insert(item.heartbeat.device_id);
+            }
+        }
+    }
+    for (const auto &item : fragment.items) {
+        if (!validateFreshSnapshotItem(item).ok || !devices.insert(item.heartbeat.device_id).second) {
             return result;
         }
     }
     if (newSet) {
         Entry entry;
-        entry.channel_gen = channelGen;
-        entry.chunk_count = header.chunk_count;
         entry.chunks.resize(header.chunk_count);
-        entry.received.assign(header.chunk_count, false);
-        found = entries_.emplace(key, std::move(entry)).first;
+        entry.received.resize(header.chunk_count);
+        found = entries_.emplace(header.chunk_set_id, std::move(entry)).first;
     }
-
     Entry &entry = found->second;
-    entry.chunks[header.chunk_index] = fragment.items;
+    entry.chunks[index] = fragment.items;
+    entry.received[index] = true;
     pending_items_ += fragment.items.size();
-    entry.received[header.chunk_index] = true;
     result.accepted = true;
-    const bool complete = std::all_of(
-        entry.received.begin(), entry.received.end(),
-        [](bool received) { return received; });
-    if (!complete) {
-        result.detail = "snapshot is incomplete and remains unready";
+    result.rejected = false;
+    ready_ = false;
+    if (std::find(entry.received.begin(), entry.received.end(), false) != entry.received.end()) {
         return result;
     }
-
-    result.complete = true;
-    result.snapshot.chunk.batch_id = header.batch_id;
-    result.snapshot.chunk.chunk_index = 0;
-    result.snapshot.chunk.chunk_count = 1;
-    for (const std::vector<FreshSnapshotItem> &chunk : entry.chunks) {
-        result.snapshot.items.insert(result.snapshot.items.end(),
-                                     chunk.begin(), chunk.end());
+    result.snapshot.chunk = {header.chunk_set_id, 0, 1};
+    for (const auto &part : entry.chunks) {
+        result.snapshot.items.insert(result.snapshot.items.end(), part.begin(), part.end());
     }
     pending_items_ -= result.snapshot.items.size();
-    generation_by_key_[key] = entry.channel_gen;
     entries_.erase(found);
-    result.detail = "snapshot complete";
+    ready_ = entries_.empty();
+    result.complete = true;
     return result;
-}
-
-void FreshSnapshotReassembler::expireAll()
-{
-    for (const auto &entry : entries_) {
-        generation_by_key_[entry.first] = entry.second.channel_gen;
-    }
-    entries_.clear();
-    pending_items_ = 0;
-}
-
-void FreshSnapshotReassembler::reset()
-{
-    entries_.clear();
-    generation_by_key_.clear();
-    pending_items_ = 0;
-}
-
-std::size_t FreshSnapshotReassembler::pendingCount() const
-{
-    return entries_.size();
 }
 
 CommandEvidenceStore::CommandEvidenceStore(std::size_t capacity)
@@ -234,11 +212,32 @@ CommandEvidenceStore::CommandEvidenceStore(std::size_t capacity)
 {
 }
 
+RequestEvaluation CommandEvidenceStore::evaluateRequest(
+    const BatchId &batchId, std::uint64_t cmdId, const CommandDigest &paramDigest) const
+{
+    if (cmdId == 0) {
+        return {};
+    }
+    const auto retained = entries_.find(Key{batchId, cmdId});
+    if (retained != entries_.end()) {
+        if (retained->second.request.param_digest != paramDigest) {
+            return {};
+        }
+        return {RequestAction::Replay, retained->second.evidence};
+    }
+    const auto last = lastAcceptedCmdId_.find(batchId);
+    if (last != lastAcceptedCmdId_.end() && cmdId <= last->second) {
+        return {RequestAction::ExpiredOrOutOfOrder, {}};
+    }
+    return {RequestAction::Execute, {}};
+}
+
 EvidencePutStatus CommandEvidenceStore::put(
     const BatchId &batchId, const CmdRequestPayload &request,
     const CommandStateEvidence &evidence)
 {
     if (request.cmd_id == 0 || evidence.cmd_id != request.cmd_id
+        || evidence.exec_status == CommandExecStatus::Accepted
         || !validateCommandEvidence(evidence).ok) {
         return EvidencePutStatus::Conflict;
     }
@@ -356,36 +355,56 @@ const ChannelSessionTracker::State &ChannelSessionTracker::stateFor(
     return role == ChannelRole::Ctrl ? ctrl_ : data_;
 }
 
+bool ChannelSessionTracker::confirmHandshake(
+    ChannelRole role, const BatchId &batchId, std::uint32_t confirmedGen)
+{
+    if ((role != ChannelRole::Ctrl && role != ChannelRole::Data) || confirmedGen == 0
+        || ((ctrl_.generation || data_.generation) && batchId != batch_)) {
+        return false;
+    }
+    State &state = stateFor(role);
+    if (confirmedGen <= state.generation) {
+        // Repeated HELLO does not rewind a live stream or revive a closed socket.
+        return confirmedGen == state.generation && state.connected;
+    }
+    batch_ = batchId;
+    state = {true, false, confirmedGen, 0};
+    return true;
+}
+
+void ChannelSessionTracker::markDisconnected(ChannelRole role)
+{
+    if (role == ChannelRole::Ctrl || role == ChannelRole::Data) {
+        stateFor(role).connected = false;
+    }
+}
+
+bool ChannelSessionTracker::markDisconnected(
+    ChannelRole role, const BatchId &batchId, std::uint32_t generation)
+{
+    if (!connected(role) || batchId != batch_ || generation != currentGeneration(role)) {
+        return false;
+    }
+    markDisconnected(role);
+    return true;
+}
+
 SessionDecision ChannelSessionTracker::accept(
     ChannelRole role, const BatchId &batchId, std::uint32_t generation,
     std::uint64_t channelSeq)
 {
-    State &state = stateFor(role);
     SessionDecision result;
-    if (!state.initialized) {
-        state.initialized = true;
-        state.batch = batchId;
-        state.generation = generation;
+    if (!connected(role) || batchId != batch_ || generation != currentGeneration(role)) {
+        result.oldBatch = initialized(role) && batchId != batch_;
+        result.oldGeneration = generation < currentGeneration(role);
+        result.detail = "socket not bound to this batch and generation";
+        return result;
+    }
+    State &state = stateFor(role);
+    if (!state.has_sequence) {
+        state.has_sequence = true;
         state.last_sequence = channelSeq;
         result.accepted = true;
-        result.detail = "new channel session";
-        return result;
-    }
-    if (state.batch != batchId) {
-        result.oldBatch = true;
-        result.detail = "old or unexpected run batch";
-        return result;
-    }
-    if (generation < state.generation) {
-        result.oldGeneration = true;
-        result.detail = "old channel generation";
-        return result;
-    }
-    if (generation > state.generation) {
-        state.generation = generation;
-        state.last_sequence = channelSeq;
-        result.accepted = true;
-        result.detail = "new generation for this channel only";
         return result;
     }
 
@@ -415,16 +434,25 @@ SessionDecision ChannelSessionTracker::accept(
 
 std::uint32_t ChannelSessionTracker::currentGeneration(ChannelRole role) const
 {
+    if (role != ChannelRole::Ctrl && role != ChannelRole::Data) {
+        return 0;
+    }
     return stateFor(role).generation;
 }
 
 bool ChannelSessionTracker::initialized(ChannelRole role) const
 {
-    return stateFor(role).initialized;
+    return currentGeneration(role) != 0;
 }
 
-void ChannelSessionTracker::reset()
+bool ChannelSessionTracker::connected(ChannelRole role) const
 {
+    return initialized(role) && stateFor(role).connected;
+}
+
+void ChannelSessionTracker::resetForNewBatch()
+{
+    batch_ = {};
     ctrl_ = {};
     data_ = {};
 }
@@ -451,50 +479,28 @@ QueueAdmission TelemetryQueueGuard::admit(
         return result;
     }
 
-    std::vector<TelemetryQueueItem> dropped;
-    while (!data_queue_.empty()) {
-        const QueueEntry &front = data_queue_.front();
-        const bool ageReached = nowMonoMs >= front.enqueueMonoMs
-            && nowMonoMs - front.enqueueMonoMs >= max_queue_age_ms_;
-        if (!ageReached) {
-            break;
-        }
-        dropped.push_back(front.item);
-        queued_data_bytes_ -= front.item.bytes;
-        data_queue_.pop_front();
+    if (role != ChannelRole::Data || item.bytes == 0 || item.device_id == 0
+        || item.missing_seq_from > item.missing_seq_to
+        || item.reason < GapReason::Backpressure || item.reason > GapReason::QueueLimit) {
+        return result;
     }
-
-    const bool cannotFit = item.bytes > max_bytes_
-        || item.bytes > max_bytes_
-            - std::min(max_bytes_, queued_data_bytes_);
-    if (cannotFit) {
-        while (!data_queue_.empty()
-               && item.bytes <= max_bytes_
-               && item.bytes > max_bytes_
-                   - std::min(max_bytes_, queued_data_bytes_)) {
-            const QueueEntry &front = data_queue_.front();
+    std::vector<TelemetryQueueItem> dropped;
+    collectStale(nowMonoMs, dropped);
+    if (item.bytes > max_bytes_ - in_flight_bytes_) {
+        // No amount of eviction would make this frame fit.
+        dropped.push_back(item);
+    } else {
+        while (item.bytes > max_bytes_ - queued_data_bytes_) {
+            const auto &front = data_queue_.front();
             dropped.push_back(front.item);
             queued_data_bytes_ -= front.item.bytes;
             data_queue_.pop_front();
         }
+        data_queue_.push_back({item, nowMonoMs});
+        queued_data_bytes_ += item.bytes;
+        result.accepted = true;
     }
-
-    if (item.bytes > max_bytes_
-        || item.bytes > max_bytes_
-            - std::min(max_bytes_, queued_data_bytes_)) {
-        dropped.push_back(item);
-        result.shouldEmitGapNotice = true;
-        appendGapNotices(dropped, &result);
-        return result;
-    }
-
-    data_queue_.push_back({item, nowMonoMs});
-    queued_data_bytes_ += item.bytes;
-    result.accepted = true;
-    if (!dropped.empty()) {
-        result.shouldEmitGapNotice = true;
-        appendGapNotices(dropped, &result);
-    }
+    appendGapNotices(dropped, &result);
     return result;
 }
 
@@ -507,25 +513,47 @@ QueueAdmission TelemetryQueueGuard::admit(ChannelRole role,
     return admit(role, item, nowMonoMs);
 }
 
-void TelemetryQueueGuard::releaseData(std::uint64_t bytes)
+void TelemetryQueueGuard::collectStale(
+    std::uint64_t nowMonoMs, std::vector<TelemetryQueueItem> &dropped)
 {
-    std::uint64_t remaining = bytes;
-    while (remaining != 0 && !data_queue_.empty()) {
-        QueueEntry &front = data_queue_.front();
-        if (remaining >= front.item.bytes) {
-            remaining -= front.item.bytes;
-            queued_data_bytes_ -= front.item.bytes;
-            data_queue_.pop_front();
-        } else {
-            front.item.bytes -= remaining;
-            queued_data_bytes_ -= remaining;
-            remaining = 0;
+    while (!data_queue_.empty()) {
+        const auto &front = data_queue_.front();
+        if (nowMonoMs < front.enqueueMonoMs || nowMonoMs - front.enqueueMonoMs < max_queue_age_ms_) {
+            break;
         }
+        dropped.push_back(front.item);
+        queued_data_bytes_ -= front.item.bytes;
+        data_queue_.pop_front();
     }
-    if (remaining != 0) {
-        queued_data_bytes_ = 0;
-        data_queue_.clear();
+}
+
+QueueAdmission TelemetryQueueGuard::expireStale(std::uint64_t nowMonoMs)
+{
+    QueueAdmission result;
+    std::vector<TelemetryQueueItem> dropped;
+    collectStale(nowMonoMs, dropped);
+    appendGapNotices(dropped, &result);
+    return result;
+}
+
+bool TelemetryQueueGuard::beginSendFront()
+{
+    if (in_flight_bytes_ != 0 || data_queue_.empty()) {
+        return false;
     }
+    in_flight_bytes_ = data_queue_.front().item.bytes;
+    data_queue_.pop_front();
+    return true;
+}
+
+bool TelemetryQueueGuard::completeInFlight(std::uint64_t bytes)
+{
+    if (bytes == 0 || bytes > in_flight_bytes_) {
+        return false;
+    }
+    in_flight_bytes_ -= bytes;
+    queued_data_bytes_ -= bytes;
+    return true;
 }
 
 void TelemetryQueueGuard::releaseControl(std::uint64_t bytes)
@@ -556,38 +584,31 @@ std::uint64_t TelemetryQueueGuard::maxQueueAgeMs() const
 }
 
 void TelemetryQueueGuard::appendGapNotices(
-    const std::vector<TelemetryQueueItem> &dropped,
-    QueueAdmission *admission) const
+    std::vector<TelemetryQueueItem> &dropped, QueueAdmission *admission) const
 {
-    for (const TelemetryQueueItem &item : dropped) {
-        auto found = std::find_if(
-            admission->gapNotices.begin(), admission->gapNotices.end(),
-            [&item](const TelemetryGapNoticePayload &notice) {
-                return notice.run_batch_id == item.batch_id
-                    && notice.device_id == item.device_id;
-            });
-        if (found == admission->gapNotices.end()) {
-            TelemetryGapNoticePayload notice;
-            notice.run_batch_id = item.batch_id;
-            notice.device_id = item.device_id;
-            notice.missing_seq_from = item.missing_seq_from;
-            notice.missing_seq_to = item.missing_seq_to;
-            notice.reason = item.reason;
-            notice.dropped_count = item.dropped_count;
-            admission->gapNotices.push_back(notice);
-            continue;
+    std::sort(dropped.begin(), dropped.end(),
+              [](const TelemetryQueueItem &a, const TelemetryQueueItem &b) {
+        return std::tie(a.batch_id, a.device_id, a.reason, a.missing_seq_from)
+             < std::tie(b.batch_id, b.device_id, b.reason, b.missing_seq_from);
+    });
+    auto &notices = admission->gapNotices;
+    for (const auto &item : dropped) {
+        if (!notices.empty()) {
+            auto &last = notices.back();
+            const auto end = last.missing_seq_to;
+            const bool touches = item.missing_seq_from <= end
+                || (end != UINT64_MAX && item.missing_seq_from == end + 1);
+            if (last.run_batch_id == item.batch_id && last.device_id == item.device_id
+                && last.reason == item.reason && touches) {
+                last.missing_seq_to = std::max(end, item.missing_seq_to);
+                last.dropped_count += std::min(UINT32_MAX - last.dropped_count, item.dropped_count);
+                continue;
+            }
         }
-        found->missing_seq_from = std::min(found->missing_seq_from,
-                                           item.missing_seq_from);
-        found->missing_seq_to = std::max(found->missing_seq_to,
-                                         item.missing_seq_to);
-        const std::uint64_t mergedCount =
-            static_cast<std::uint64_t>(found->dropped_count)
-            + item.dropped_count;
-        found->dropped_count = mergedCount > UINT32_MAX
-            ? UINT32_MAX
-            : static_cast<std::uint32_t>(mergedCount);
+        notices.push_back({item.batch_id, item.device_id, item.missing_seq_from,
+                           item.missing_seq_to, item.reason, item.dropped_count});
     }
+    admission->shouldEmitGapNotice = !notices.empty();
 }
 
 } // namespace fdm::common

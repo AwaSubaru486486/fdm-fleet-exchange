@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QIcon>
+#include <QImage>
 #include <QMenu>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -68,20 +69,29 @@ class SmokeController final : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(bool safeMode READ safeMode CONSTANT)
+    Q_PROPERTY(bool testMissingMesh MEMBER m_testMissingMesh CONSTANT)
     Q_PROPERTY(bool simulateNoTray READ simulateNoTray CONSTANT)
     Q_PROPERTY(bool trayAvailable READ trayAvailable NOTIFY trayAvailabilityChanged)
     Q_PROPERTY(QString statusText READ statusText NOTIFY statusTextChanged)
     Q_PROPERTY(QString defaultDbPath READ defaultDbPath CONSTANT)
 
 public:
-    SmokeController(bool safeMode, bool simulateNoTray, QObject *parent = nullptr)
+    SmokeController(bool safeMode, bool simulateNoTray, bool testMissingMesh, QObject *parent = nullptr)
         : QObject(parent)
         , m_safeMode(safeMode)
         , m_simulateNoTray(simulateNoTray)
+        , m_testMissingMesh(testMissingMesh)
         , m_defaultDbPath(
               QDir(QCoreApplication::applicationDirPath())
                   .filePath(QStringLiteral("smoke_probe.sqlite")))
     {
+    }
+
+    ~SmokeController() override
+    {
+        if (m_tray) {
+            m_tray->setContextMenu(nullptr);
+        }
     }
 
     bool safeMode() const
@@ -123,15 +133,14 @@ public:
             m_tray->setIcon(icon);
             m_tray->setToolTip(QStringLiteral("FDM-Fleet 01-A 冒烟探针"));
 
-            auto *menu = new QMenu;
-            QAction *restoreAction = menu->addAction(QStringLiteral("恢复主窗口"));
+            QAction *restoreAction = m_menu.addAction(QStringLiteral("恢复主窗口"));
             connect(restoreAction, &QAction::triggered,
                     this, &SmokeController::restoreMainWindow);
-            menu->addSeparator();
-            QAction *quitAction = menu->addAction(QStringLiteral("彻底退出"));
+            m_menu.addSeparator();
+            QAction *quitAction = m_menu.addAction(QStringLiteral("彻底退出"));
             connect(quitAction, &QAction::triggered,
                     this, &SmokeController::quitApplication);
-            m_tray->setContextMenu(menu);
+            m_tray->setContextMenu(&m_menu);
             connect(m_tray, &QSystemTrayIcon::activated,
                     this, [this](QSystemTrayIcon::ActivationReason reason) {
                 if (reason == QSystemTrayIcon::DoubleClick
@@ -318,6 +327,8 @@ signals:
 private:
     bool m_safeMode = false;
     bool m_simulateNoTray = false;
+    bool m_testMissingMesh = false;
+    QMenu m_menu;
     bool m_trayAvailable = false;
     bool m_allowClose = false;
     QQuickWindow *m_window = nullptr;
@@ -349,7 +360,7 @@ SelfTestResult runSelfTest(QQmlApplicationEngine *engine,
                            bool safeMode,
                            bool simulateNoTray,
                            const QString &dbPath,
-                           bool qmlWarningSeen,
+                           const QString &screenshot,
                            const QStringList &qmlWarningTexts)
 {
     SelfTestResult result;
@@ -385,11 +396,11 @@ SelfTestResult runSelfTest(QQmlApplicationEngine *engine,
 
             addCheck(&result, QStringLiteral("首帧渲染"), true,
                      QStringLiteral("afterRendering 已到达"));
-            addCheck(&result, QStringLiteral("QML 加载"),
-                     !qmlWarningSeen && !engine->rootObjects().isEmpty(),
-                     qmlWarningSeen
-                         ? qmlWarningTexts.join(QStringLiteral(" | "))
-                         : QStringLiteral("根对象已创建且无 QML warning"));
+            if (!screenshot.isEmpty()) {
+                const QImage image = window->grabWindow();
+                addCheck(&result, QStringLiteral("窗口截图"),
+                         !image.isNull() && image.save(screenshot, "PNG"), screenshot);
+            }
 
             const bool shapeReady = root->property("shapeReady").toBool()
                 && root->findChild<QObject *>(QStringLiteral("TemperatureShape")) != nullptr
@@ -400,8 +411,11 @@ SelfTestResult runSelfTest(QQmlApplicationEngine *engine,
                                 : QStringLiteral("未找到 Shape/柱形组件"));
 
             const QString backend = graphicsApiName(window);
-            const bool backendOk = !backend.isEmpty()
-                && backend != QStringLiteral("unavailable");
+            const auto api = window->rendererInterface()
+                ? window->rendererInterface()->graphicsApi() : QSGRendererInterface::Unknown;
+            const bool backendOk = safeMode ? api == QSGRendererInterface::Software
+                : api != QSGRendererInterface::Unknown && api != QSGRendererInterface::Null
+                    && api != QSGRendererInterface::Software;
             addCheck(&result, QStringLiteral("渲染后端"),
                      backendOk,
                      QStringLiteral("当前后端 %1").arg(backend));
@@ -443,8 +457,8 @@ SelfTestResult runSelfTest(QQmlApplicationEngine *engine,
                 const bool modelReady = root->property("modelReady").toBool();
                 addCheck(&result, QStringLiteral("Quick3D 低模"),
                          modelReady,
-                         modelReady ? QStringLiteral("离线 mesh 节点状态 Ready")
-                                    : QStringLiteral("低模节点未 Ready"));
+                         modelReady ? QStringLiteral("三个离线 mesh 包围盒均有体积")
+                                    : QStringLiteral("存在空或缺失的 mesh 包围盒"));
                 addCheck(&result, QStringLiteral("默认 3D 优先"),
                          root->property("quick3dImported").toBool(),
                          root->property("quick3dImported").toBool()
@@ -460,6 +474,10 @@ SelfTestResult runSelfTest(QQmlApplicationEngine *engine,
     window->requestUpdate();
     timeout.start(8000);
     loop.exec();
+    addCheck(&result, QStringLiteral("QML 加载"),
+             qmlWarningTexts.isEmpty() && !engine->rootObjects().isEmpty(),
+             qmlWarningTexts.isEmpty() ? QStringLiteral("根对象已创建且无 QML warning")
+                                       : qmlWarningTexts.join(QStringLiteral(" | ")));
     return result;
 }
 
@@ -492,6 +510,12 @@ int main(int argc, char *argv[])
     parser.addOption(selfTestOption);
     parser.addOption(dbPathOption);
     parser.addOption(noTrayOption);
+    const QCommandLineOption screenshotOption(QStringLiteral("screenshot"),
+        QStringLiteral("自检时保存首帧稳定后的窗口 PNG"), QStringLiteral("path"));
+    const QCommandLineOption missingMeshOption(QStringLiteral("test-missing-mesh"),
+        QStringLiteral("自检时注入缺失的 3D 网格"));
+    parser.addOption(screenshotOption);
+    parser.addOption(missingMeshOption);
     parser.process(application);
 
     const bool safeMode = parser.isSet(safeOption);
@@ -501,22 +525,25 @@ int main(int argc, char *argv[])
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
     }
 
-    SmokeController controller(safeMode, simulateNoTray);
+    const bool missingMesh = parser.isSet(missingMeshOption);
+    if (missingMesh && (safeMode || !selfTest)) {
+        QTextStream(stderr) << "--test-missing-mesh requires 3D --self-test\n";
+        return 2;
+    }
+    SmokeController controller(safeMode, simulateNoTray, missingMesh);
+    QStringList qmlWarningTexts;
+    bool objectCreationFailed = false;
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(
         QStringLiteral("controller"), &controller);
 
-    bool qmlWarningSeen = false;
-    QStringList qmlWarningTexts;
     QObject::connect(&engine, &QQmlApplicationEngine::warnings,
                      [&](const QList<QQmlError> &warnings) {
-        qmlWarningSeen = true;
         for (const QQmlError &warning : warnings) {
             qmlWarningTexts.append(warning.toString());
             qWarning().noquote() << warning.toString();
         }
     });
-    bool objectCreationFailed = false;
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed,
                      [&](const QUrl &) {
         objectCreationFailed = true;
@@ -550,7 +577,7 @@ int main(int argc, char *argv[])
         : parser.value(dbPathOption);
     const SelfTestResult result = runSelfTest(
         &engine, &controller, window, root, safeMode, simulateNoTray,
-        dbPath, qmlWarningSeen, qmlWarningTexts);
+        dbPath, parser.value(screenshotOption), qmlWarningTexts);
 
     QTextStream output(stdout);
     output << "FDM-FLEET 01-A SELF-TEST\n";

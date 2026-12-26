@@ -46,15 +46,22 @@ enum class DecodeError : std::uint8_t {
 
 struct DecodeIssue {
     DecodeError error = DecodeError::None;
-    std::size_t offset = 0;
+    std::uint64_t offset = 0; // Absolute byte offset since reset().
     std::string detail;
+    bool has_message_type = false;
+    MsgType received_type = MsgType::ErrorNack;
 };
 
 // Invalid roles have no channel limit. Callers must reject the role before
 // applying a payload bound so an invalid byte cannot be misreported as DATA.
 std::uint32_t maxFrameBytes(ChannelRole role);
 bool validateHeader(const FrameHeader &header, std::string *detail = nullptr);
+// Low-level raw frame for fixtures and diagnostics (can have an empty body).
 std::vector<std::uint8_t> encodeFrame(const Frame &frame);
+// Wire path: encodeFrame(header, encodeTypedMessage(message)). Never prepend
+// another message type. An empty or inconsistent typed payload is rejected.
+std::vector<std::uint8_t> encodeFrame(const FrameHeader &header,
+                                      const std::vector<std::uint8_t> &payload);
 DecodeError decodeFrame(std::span<const std::uint8_t> bytes,
                         Frame *frame,
                         std::size_t *consumed,

@@ -8,56 +8,54 @@
 #include <map>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace fdm::common {
 
-struct ChunkResult {
+// Only a successful DATA handshake can change the generation. A new run
+// batch must first be selected explicitly with resetForBatch().
+struct DataGeneration {
+    BatchId active_batch_id {};
+    std::uint32_t active_data_gen = 0;
+    bool batch_bound = false;
+
+    bool matches(const BatchId &batchId, std::uint32_t gen) const;
+    bool canConfirm(const BatchId &batchId, std::uint32_t gen) const;
+};
+
+struct SampleBatchResult {
     bool accepted = false;
     bool complete = false;
     bool duplicate = false;
     bool rejected = false;
-    bool expired = false;
-    std::vector<std::uint8_t> payload;
-    std::string detail;
+    MsgType type = MsgType::TelemetryBatch;
+    std::vector<TelemetrySample> samples;
 };
 
-class ChunkReassembler {
+class SampleBatchReassembler {
 public:
-    ChunkResult accept(MsgType type, const ChunkHeader &header,
-                       std::uint32_t channelGen,
-                       std::span<const std::uint8_t> payload);
+    bool confirmDataGeneration(const BatchId &batchId, std::uint32_t confirmedDataGen);
+    void resetForBatch(const BatchId &newBatchId);
+    SampleBatchResult accept(const BatchId &batchId, std::uint32_t channelGen,
+                             const TelemetryBatchPayload &fragment);
+    SampleBatchResult accept(const BatchId &batchId, std::uint32_t channelGen,
+                             const BackfillBatchPayload &fragment);
     void expireAll();
-    void reset();
-    std::size_t pendingCount() const;
-    std::size_t expiredCount() const;
+    std::size_t pendingCount() const { return entries_.size(); }
 
 private:
-    struct Key {
-        MsgType type = MsgType::FreshSnapshot;
-        BatchId batch {};
-
-        bool operator<(const Key &other) const
-        {
-            if (type != other.type) {
-                return static_cast<std::uint8_t>(type)
-                    < static_cast<std::uint8_t>(other.type);
-            }
-            return batch < other.batch;
-        }
-    };
-
     struct Entry {
-        std::uint32_t channel_gen = 0;
-        std::uint32_t chunk_count = 0;
-        std::vector<std::vector<std::uint8_t>> chunks;
+        std::vector<std::vector<TelemetrySample>> chunks;
         std::vector<bool> received;
     };
 
-    std::map<Key, Entry> entries_;
-    std::map<Key, std::uint32_t> generation_by_key_;
-    std::size_t pending_bytes_ = 0;
-    std::size_t expired_count_ = 0;
+    SampleBatchResult acceptSamples(const BatchId &batchId, std::uint32_t channelGen,
+                                    MsgType type, const ChunkHeader &header,
+                                    const std::vector<TelemetrySample> &samples);
+    DataGeneration context_;
+    std::map<std::pair<MsgType, BatchId>, Entry> entries_;
+    std::size_t pending_samples_ = 0;
 };
 
 struct FreshSnapshotResult {
@@ -65,39 +63,29 @@ struct FreshSnapshotResult {
     bool complete = false;
     bool duplicate = false;
     bool rejected = false;
-    bool expired = false;
     FreshSnapshotPayload snapshot;
-    std::string detail;
 };
 
 class FreshSnapshotReassembler {
 public:
-    FreshSnapshotResult accept(const FreshSnapshotPayload &fragment,
-                               std::uint32_t channelGen);
+    bool confirmDataGeneration(const BatchId &batchId, std::uint32_t confirmedDataGen);
+    void resetForBatch(const BatchId &newBatchId);
+    FreshSnapshotResult accept(const BatchId &batchId, std::uint32_t channelGen,
+                               const FreshSnapshotPayload &fragment);
     void expireAll();
-    void reset();
-    std::size_t pendingCount() const;
+    bool ready() const { return ready_; }
+    std::size_t pendingCount() const { return entries_.size(); }
 
 private:
-    struct Key {
-        BatchId batch {};
-
-        bool operator<(const Key &other) const
-        {
-            return batch < other.batch;
-        }
-    };
-
     struct Entry {
-        std::uint32_t channel_gen = 0;
-        std::uint32_t chunk_count = 0;
         std::vector<std::vector<FreshSnapshotItem>> chunks;
         std::vector<bool> received;
     };
 
-    std::map<Key, Entry> entries_;
-    std::map<Key, std::uint32_t> generation_by_key_;
+    DataGeneration context_;
+    std::map<BatchId, Entry> entries_;
     std::size_t pending_items_ = 0;
+    bool ready_ = false;
 };
 
 enum class EvidencePutStatus : std::uint8_t {
@@ -112,11 +100,21 @@ struct CommandQueryResult {
     CommandStateEvidence evidence;
 };
 
+enum class RequestAction { Execute, Replay, Conflict, ExpiredOrOutOfOrder };
+
+struct RequestEvaluation {
+    RequestAction action = RequestAction::Conflict;
+    CommandStateEvidence evidence;
+};
+
 class CommandEvidenceStore {
 public:
     explicit CommandEvidenceStore(
         std::size_t capacity = kCandidateCommandEvidenceCapacity);
 
+    // Serialize verify -> evaluate -> execute only on Execute -> put final evidence.
+    RequestEvaluation evaluateRequest(const BatchId &batchId, std::uint64_t cmdId,
+                                      const CommandDigest &paramDigest) const;
     EvidencePutStatus put(const BatchId &batchId,
                           const CmdRequestPayload &request,
                           const CommandStateEvidence &evidence);
@@ -170,17 +168,22 @@ struct SessionDecision {
 
 class ChannelSessionTracker {
 public:
+    bool confirmHandshake(ChannelRole role, const BatchId &batchId, std::uint32_t confirmedGen);
+    void markDisconnected(ChannelRole role);
+    // Use this overload for deferred close callbacks from a particular socket.
+    bool markDisconnected(ChannelRole role, const BatchId &batchId, std::uint32_t generation);
+    void resetForNewBatch();
     SessionDecision accept(ChannelRole role, const BatchId &batchId,
                            std::uint32_t generation,
                            std::uint64_t channelSeq);
     std::uint32_t currentGeneration(ChannelRole role) const;
     bool initialized(ChannelRole role) const;
-    void reset();
+    bool connected(ChannelRole role) const;
 
 private:
     struct State {
-        bool initialized = false;
-        BatchId batch {};
+        bool connected = false;
+        bool has_sequence = false;
         std::uint32_t generation = 0;
         std::uint64_t last_sequence = 0;
     };
@@ -188,6 +191,7 @@ private:
     State &stateFor(ChannelRole role);
     const State &stateFor(ChannelRole role) const;
 
+    BatchId batch_ {};
     State ctrl_;
     State data_;
 };
@@ -217,13 +221,15 @@ public:
 
     QueueAdmission admit(ChannelRole role, const TelemetryQueueItem &item,
                          std::uint64_t nowMonoMs);
+    // Byte counts alone are sufficient for CTRL. DATA requires an item
+    // with a nonzero device_id so that any eviction produces a usable gap.
     QueueAdmission admit(ChannelRole role, std::uint64_t bytes,
                          std::uint64_t nowMonoMs);
-    QueueAdmission admit(ChannelRole role, std::uint64_t bytes)
-    {
-        return admit(role, bytes, 0);
-    }
-    void releaseData(std::uint64_t bytes);
+    // Before sending, expire waiting items and publish any gaps. Once begun,
+    // finish the entire frame in order, reporting only newly written bytes.
+    QueueAdmission expireStale(std::uint64_t nowMonoMs);
+    bool beginSendFront();
+    bool completeInFlight(std::uint64_t bytes);
     void releaseControl(std::uint64_t bytes);
     std::uint64_t queuedDataBytes() const;
     std::uint64_t queuedControlBytes() const;
@@ -236,12 +242,14 @@ private:
         std::uint64_t enqueueMonoMs = 0;
     };
 
-    void appendGapNotices(const std::vector<TelemetryQueueItem> &dropped,
+    void collectStale(std::uint64_t nowMonoMs, std::vector<TelemetryQueueItem> &dropped);
+    void appendGapNotices(std::vector<TelemetryQueueItem> &dropped,
                           QueueAdmission *admission) const;
 
     std::uint64_t max_bytes_;
     std::uint64_t max_queue_age_ms_;
     std::uint64_t queued_data_bytes_ = 0;
+    std::uint64_t in_flight_bytes_ = 0; // Included in queued_data_bytes_.
     std::uint64_t queued_control_bytes_ = 0;
     std::deque<QueueEntry> data_queue_;
 };
