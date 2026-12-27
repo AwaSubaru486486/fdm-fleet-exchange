@@ -1,30 +1,40 @@
 # FDM-Fleet SCADA｜3D打印车间设备集群集中管控系统（脱敏协作交换仓）
 
-本仓库为外部协作专用的**独立私有交换仓**，与主仓库 `main` 最新版本保持 **1:1 脱敏同步**（仅替换极少数本机磁盘路径占位，不包含主仓库历史提交、本地原始附件或任何个人隐私信息）。
+本仓库为外部协作与独立审计专用的**独立私有交换仓**，与主仓库 `main` 最新版本保持 **1:1 脱敏同步**（仅将极少数本机工作树磁盘路径替换为 `<LOCAL_WORKTREE>` 占位，不包含主仓库历史提交、本地原始附件或任何个人隐私信息）。
 
-## 当前 1:1 脱敏全仓快照（对应主仓 `30557af`｜`API-v1.2` 通道 2 公共基线 `B3 = a2a8cd8`）
+## 当前 1:1 脱敏全仓快照（对应主仓 `L7 = 5d042e1`｜第一波后端铁三角无头真双进程集成 `I7 = 9a7c74e`）
+
+> **诚实阶段边界**：当前快照已完成 **打法 B 第一波（`02` 设备模拟器 + `03` 集中管控服务 + `04` SQLite 仓储与统计 + `07` 28 项真双进程无头集成验收 `I7 = 9a7c74e`）** 并经本地非作者独立评审 4 轮严审获得 `【通过（无阻断）】`；**`05`（前端界面）与 `06`（选做扩展）尚未编码，真 `M1` 仍须待第二波 `05` 实显查回后方算通过**。
+> **已透明留记的 3 项非阻断 B 档尾巴**（待 `M2` 后、正式统计验收前按需补齐）：`R2-02`（`03` 恢复前补调参数解码与摘要校验）、`R2-03`（`04` 区分全新空库与已有库缺表）、`R2-06`（`03` 重启补缺取消双写分裂终态）。
 
 ### 一、课程原文（脱敏快照）
 - [任务书原文](原文/任务书.md)
 - [注意事项原文](原文/注意事项.md)
 
-### 二、架构决议、需求验收、交接与规范
-- [决策与基线台账（门禁一 v1.2.1 与门禁二 API-v1.2 通道 2 升级均已通过）](docs/决策与基线台账.md)
-- [API-v1.2 10 项交接小抄（B3 = a2a8cd8，闭环 R-01 进程内控制台契约）](docs/handoffs/T01B-API-V1.2-a2a8cd8-r1.md)
-- [API-v1.1 10 项交接小抄与旧单勘误表（B2 = ada8d77）](docs/handoffs/T01B-API-V1.1-ada8d77-r2.md)
-- [API-v1 历史交接小抄（B = b88ba6a，保留原评审历史）](docs/handoffs/T01B-API-V1-b88ba6a-r4.md)
-- [需求验收与说明书索引（100 分映射、29 条叶需求、M1–M5、RUN-001..003）](docs/需求验收与说明书索引.md)
+### 二、架构决议、需求验收、交接小抄与规范
+- [决策与基线台账（更新至 WAVE1-I7 / DEC-014 / ARC-012）](docs/决策与基线台账.md)
+- [需求验收与说明书索引（100 分映射、29 条叶需求、M1–M5、RUN-001..004）](docs/需求验收与说明书索引.md)
+- [AI 使用记录（过程底账，更新至 AI-008）](docs/AI使用记录.md)
 - [协作与验收规范（v1.3）](docs/协作与验收规范.md)
 - [C++ 语法范围与代码规范参考](docs/C++语法范围与代码规范参考.md)
-- [AI 使用记录（过程底账，更新至 AI-007）](docs/AI使用记录.md)
 - [Orca 工作树与多 Agent 协作规划（历史讨论稿）](docs/测控系统软件课程设计-Orca工作树与多Agent协作规划.md)
+- 第一波 4 份 10 项交接小抄：
+  - [T02-SIM-001（02 设备模拟器 `fc7e37a`）](docs/handoffs/T02-SIM-001-fc7e37a-r3.md)
+  - [T03-SRV-001（03 集中管控服务 `859738f`）](docs/handoffs/T03-SRV-001-859738f-r4.md)
+  - [T04-DATA-001（04 SQLite 存储与统计 `2f79172`）](docs/handoffs/T04-DATA-001-2f79172-r2.md)
+  - [T07-INT-W1（07 无头真双进程集成 `9a7c74e`）](docs/handoffs/T07-INT-W1-9a7c74e-r4.md)
+- `01` 公共基线历史交接小抄：
+  - [API-v1.2（B3 = a2a8cd8）](docs/handoffs/T01B-API-V1.2-a2a8cd8-r1.md)
+  - [API-v1.1（B2 = ada8d77）](docs/handoffs/T01B-API-V1.1-ada8d77-r2.md)
+  - [API-v1（B = b88ba6a）](docs/handoffs/T01B-API-V1-b88ba6a-r4.md)
 
-### 三、`API-v1.2` 公共基础工程、契约测试与 3D 冒烟真修探针（31 文件）
-- 根构建骨架：[CMakeLists.txt](CMakeLists.txt)（`enable_testing()` 前置、`extensions` 早于 `client`、业务组件依赖 `COMMON` 护栏、`FDM_REQUIRE_CONSOLE_APP` 完整控制台护栏）
-- 百台配置样例：[config/default_fleet.example.json](config/default_fleet.example.json)（100 台校准 `265℃/115℃`、含 `model` / 端口 / 初始规则默认项、末行 LF）
-- 公共基础库：`src/common/**`（纯 C++20 `fdm_common` 含完整 `console_contracts.h` 进程内读写/命令对账/双时基告警/注册即推健康态插座、5 类遥控参数、类型化重组、仅握手换代门禁、副作用前幂等预判、精确缺口与在途防撕半帧、线上停点；`fdm_common_qt` 仅依赖 `Qt6::Core` 含 `QCryptographicHash::Sha256` 摘要与配置加载）
-- 契约单测与黄金帧：`tests/common/**`（26 契约测试槽 28 passed，含内存可回读 Mock 仓）、`tests/fixtures/raw/golden_frame.hex`（1117B ASCII 十六进制文本解码 179B，CRC `0x7D3DE2EE`）
-- `01-A` 最小空壳探针：`tools/smoke_shell/**`（已真修 `clipNear: 0.1`、真实 `bounds` 非空体积检查、`--screenshot`、`--test-missing-mesh` 必败负例、实时警告列表、`QMenu` 托管与 `--safe-2d`）
+### 三、代码与测试总览（共 125 文件；`I7` 本地独立干净复测 94/94 0 警告、根 `ctest 5/5` / 198 槽全绿）
+- 根构建与配置：[CMakeLists.txt](CMakeLists.txt)、[config/default_fleet.example.json](config/default_fleet.example.json)（百台校准 `265℃/115℃`）
+- `01` 公共基础库与 3D 探针：`src/common/**`（纯 C++20 `fdm_common` + `Qt6::Core` `fdm_common_qt`，`B3 = a2a8cd8` 全波 0 改动）、`tests/common/**`（28 passed）、`tests/fixtures/raw/golden_frame.hex`、`tools/smoke_shell/**`
+- `02` 设备模拟系统（19 文件）：`src/simulator/**`、`tests/simulator/**`（`fdm_simulator.exe`、`fdm_simulator_unit` 27 passed；单端口双 TCP、亚毫克无损扣料、四类故障与解除、1×/10× 工艺时钟、原子防双开 `42`、独立测试激励口）
+- `03` 集中管控服务（22 文件）：`src/server/**`、`tests/server/**`（`fdm_server`、`fdm_server_unit` 68 passed；构造即抢实例锁、服务/写线程解耦、四类告警与双时基抑制窗、规则切换点版本继承、命令唯一赋号/发前落盘/重连对账、Windows 进程句柄核验与退出码真实分流、待证历史保序排空）
+- `04` 数据存储与分析（10 文件）：`src/data/**`、`tests/data/**`（`fdm_data`、`fdm_data_unit` 47 passed；专用单线程 SQLite WAL、`SqlRow` 严格解码与 6 类查询异常契约、原子 `Committed` UPSERT、补录同键去重与异源冲突双证、区间两端在线证据统计与故障上升沿 TOP5、31 列 Excel 兼容 CSV 导出）
+- `07` 无头真双进程集成宿主（25 文件）：`src/integration/**`、`tests/integration/**`（`fdm_integration_wave1` 28 项真双进程 + 真 SQLite 隔离用例、`ORPHAN_SIMS = 0`、透明 TCP 线路探针独立复算与脱敏证据索引 [tests/integration/evidence.md](tests/integration/evidence.md)）
 
 ## 协作分支与交付红线
 
