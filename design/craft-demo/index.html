@@ -1,0 +1,2615 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FDM-Fleet SCADA｜精工交互与空间动效演示</title>
+<style>
+/*
+ * Embedded title glyph subset: Noto Serif SC SemiBold (SIL Open Font License 1.1).
+ * Offline craft interaction demo — local font subset only, zero external CDN or network calls.
+ */
+@font-face {
+  font-family: "FDM Serif";
+  src: url("./fonts/NotoSerifSC-SemiBold.subset.woff") format("woff");
+  font-weight: 500 700;
+  font-display: swap;
+}
+
+:root {
+  --font-serif: "FDM Serif", "Noto Serif SC", "Source Han Serif SC", Georgia, serif;
+  --font-sans: "PingFang SC", "Hiragino Sans GB", "Segoe UI Variable", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-mono: "SF Mono", "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+
+  --t-micro: 11px; --t-small: 12px; --t-body: 13px; --t-lead: 15px; --t-title: 22px;
+  --r-tile: 6px; --r-control: 7px; --r-zone: 10px;
+  --ease: cubic-bezier(.2, .7, .1, 1);
+  --m-quick: 140ms; --m-base: 240ms; --m-theme: 320ms;
+
+  /* Light — Warm Alabaster Paper (exact Claude palette) */
+  color-scheme: light;
+  --canvas: #F3EEE5;
+  --surface: #FAF7F1;
+  --surface-sunk: #ECE5D8;
+  --line: #DED4C4;
+  --line-strong: #C4B7A2;
+  --ink: #1F1B16;
+  --ink-2: #574E43;
+  --ink-3: #8A7F70;
+  --accent: #B8562F;
+  --accent-soft: #F3DED2;
+  --printing: #4F7F5C;
+  --printing-fill: #D5E3D3;
+  --idle: #9A907F;
+  --paused: #A57B1E;
+  --paused-fill: #F0E3C2;
+  --offline: #8C857B;
+  --stale: #9A8C74;
+  --fault: #D0182B;
+  --fault-soft: #FADCDC;
+  --info: #3F6488;
+  --warning: #B97810;
+  --critical: #D0182B;
+  --zone-hover-bg: rgba(184, 86, 47, 0.045);
+  --zone-shadow: 0 6px 20px -10px rgba(60, 40, 20, 0.16);
+}
+
+:root[data-theme="dark"] {
+  /* Dark — Warm Obsidian Studio (exact Claude palette) */
+  color-scheme: dark;
+  --canvas: #191714;
+  --surface: #221F1B;
+  --surface-sunk: #151310;
+  --line: #38332C;
+  --line-strong: #4E473E;
+  --ink: #EEE7DB;
+  --ink-2: #B9AE9E;
+  --ink-3: #847B6E;
+  --accent: #E2865F;
+  --accent-soft: #3A2A21;
+  --printing: #86B892;
+  --printing-fill: #2B3B2E;
+  --idle: #8F8677;
+  --paused: #D7A944;
+  --paused-fill: #3B321E;
+  --offline: #7A7368;
+  --stale: #8C806B;
+  --fault: #FF4655;
+  --fault-soft: #44191C;
+  --info: #8DB2D8;
+  --warning: #E9AC3F;
+  --critical: #FF4655;
+  --zone-hover-bg: rgba(226, 134, 95, 0.055);
+  --zone-shadow: 0 10px 26px -12px rgba(0, 0, 0, 0.55);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --m-quick: 1ms; --m-base: 1ms; --m-theme: 1ms; }
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  width: 100%; height: 100%; overflow: hidden;
+  background: var(--canvas); color: var(--ink);
+  font: 400 var(--t-body)/1.45 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  transition: background-color var(--m-theme) var(--ease), color var(--m-theme) var(--ease);
+}
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* =========================================================================
+ * Shell: One Top Bar, One Quiet Stage (~72%), One Calm Right Inspector (372px)
+ * Zero left nav noise, zero KPI card walls, zero decorative clutter.
+ * ========================================================================= */
+.app {
+  display: grid;
+  width: 100vw; height: 100vh;
+  grid-template-rows: 52px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) 372px;
+  grid-template-areas: "top top" "stage insp";
+}
+
+/* Top Bar */
+.topbar {
+  grid-area: top;
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 0 20px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  transition: background-color var(--m-theme) var(--ease), border-color var(--m-theme) var(--ease);
+  z-index: 20;
+}
+.top-left, .top-right { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.brand { display: flex; align-items: baseline; gap: 9px; white-space: nowrap; }
+.brand-mark { width: 18px; height: 18px; color: var(--accent); align-self: center; flex: none; }
+.brand-name { font: 600 18px/1 var(--font-serif); letter-spacing: .01em; color: var(--ink); }
+.brand-sub { font-size: var(--t-small); color: var(--ink-3); }
+.top-sep { width: 1px; height: 16px; background: var(--line); flex: none; }
+
+.clocks { display: flex; align-items: baseline; gap: 14px; white-space: nowrap; }
+.clk { display: inline-flex; align-items: baseline; gap: 5px; font-size: var(--t-micro); color: var(--ink-3); }
+.clk b { font: 500 13.5px/1 var(--font-mono); color: var(--ink); }
+.clk-badge {
+  font: 600 10.5px/1 var(--font-mono); color: var(--accent);
+  background: var(--accent-soft); padding: 2px 5px; border-radius: 4px;
+  opacity: 0; transition: opacity var(--m-quick) var(--ease);
+}
+.clk-badge.is-on { opacity: 1; }
+
+.seg {
+  display: inline-flex; padding: 2px; gap: 2px;
+  border: 1px solid var(--line-strong); border-radius: var(--r-control);
+  background: transparent;
+  transition: border-color var(--m-theme) var(--ease);
+}
+.seg button {
+  height: 26px; padding: 0 11px; border: 0; border-radius: 5px;
+  background: transparent; color: var(--ink-2);
+  font-size: var(--t-small); font-weight: 500; white-space: nowrap;
+  transition: background-color var(--m-quick) var(--ease), color var(--m-quick) var(--ease);
+}
+.seg button:hover { color: var(--ink); }
+.seg button.is-on {
+  background: var(--surface-sunk); color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.icon-btn {
+  display: inline-grid; place-items: center;
+  width: 30px; height: 30px; border-radius: var(--r-control);
+  border: 1px solid var(--line); background: transparent; color: var(--ink-2);
+  transition: background-color var(--m-quick) var(--ease), color var(--m-quick) var(--ease), border-color var(--m-quick) var(--ease);
+}
+.icon-btn:hover { background: var(--surface-sunk); color: var(--ink); border-color: var(--line-strong); }
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 30px; padding: 0 11px;
+  border: 1px solid var(--line-strong); border-radius: var(--r-control);
+  background: transparent; color: var(--ink); font-size: var(--t-small); font-weight: 500;
+  white-space: nowrap;
+  transition: background-color var(--m-quick) var(--ease), border-color var(--m-quick) var(--ease), color var(--m-quick) var(--ease);
+}
+.btn:hover:not(:disabled) { background: var(--surface-sunk); }
+.btn:disabled { opacity: .38; cursor: not-allowed; }
+.btn-accent { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); color: var(--accent); }
+.btn-danger { background: var(--fault-soft); border-color: color-mix(in srgb, var(--fault) 48%, var(--line)); color: var(--fault); }
+.btn-ok { border-color: color-mix(in srgb, var(--printing) 50%, var(--line)); color: var(--printing); }
+
+/* =========================================================================
+ * Stage: Shared World Coordinate Space for 3D + 2D Plan
+ * ========================================================================= */
+.stage {
+  grid-area: stage;
+  position: relative; min-width: 0; min-height: 0; overflow: hidden;
+  background: var(--canvas);
+  transition: background-color var(--m-theme) var(--ease);
+}
+#glCanvas {
+  position: absolute; inset: 0; width: 100%; height: 100%; display: block;
+  cursor: grab;
+  transition: opacity 160ms var(--ease);
+}
+#glCanvas.is-dragging { cursor: grabbing; }
+#glCanvas.is-panning { cursor: move; }
+#glCanvas.is-faded { opacity: 0; pointer-events: none; }
+
+/* Subtle borderless top-left zone summary (Claude exact quiet typography, zero box) */
+.zones-summary {
+  position: absolute; left: 22px; top: 18px; z-index: 6;
+  display: grid; gap: 4px; font-size: var(--t-small); color: var(--ink-3);
+  pointer-events: none;
+  transition: opacity 200ms var(--ease);
+}
+.stage[data-mode="2d-100"] .zones-summary,
+.stage[data-mode="2d-25"] .zones-summary { opacity: 0; }
+.zs-title { font: 600 11px/1 var(--font-sans); letter-spacing: .06em; color: var(--ink-3); margin-bottom: 3px; }
+.zs-row {
+  display: grid; grid-template-columns: 34px 66px 46px 46px 52px;
+  gap: 8px; align-items: baseline;
+}
+.zs-row b { font: 600 13px/1 var(--font-serif); color: var(--ink-2); }
+.zs-row em { font-style: normal; font-family: var(--font-mono); color: var(--ink); }
+.zs-row .is-fault em { color: var(--fault); font-weight: 700; }
+.zs-row .is-warn em { color: var(--warning); }
+.zs-row .is-off em { color: var(--offline); }
+
+/* Quiet inline 3D stage micro-controls (bottom-left minimal, zero clutter) */
+.stage-foot {
+  position: absolute; left: 22px; right: 22px; bottom: 16px; z-index: 7;
+  display: flex; align-items: center; justify-content: space-between;
+  pointer-events: none;
+  font-size: var(--t-micro); color: var(--ink-3);
+}
+.stage-foot-group { display: inline-flex; align-items: center; gap: 8px; pointer-events: auto; }
+.foot-btn {
+  height: 24px; padding: 0 9px; border-radius: 5px;
+  border: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 72%, transparent);
+  color: var(--ink-2); font-size: var(--t-micro);
+  transition: all var(--m-quick) var(--ease);
+}
+.foot-btn:hover { border-color: var(--line-strong); color: var(--ink); background: var(--surface); }
+.foot-btn.is-on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.stage[data-mode="2d-100"] .only-3d,
+.stage[data-mode="2d-25"] .only-3d { opacity: 0; pointer-events: none; }
+
+/* Address ticks mirrored in 2D exact world-projected positions */
+.addr-overlay {
+  position: absolute; inset: 0; pointer-events: none; z-index: 4;
+}
+
+/* =========================================================================
+ * 2D Plan Layer — Pixel-Registered to 3D Zenith Floor Coordinates
+ * Disjoint zone placeholders, dedicated outer frame hit-band, zero overlap!
+ * ========================================================================= */
+.plan-layer {
+  position: absolute; inset: 0; z-index: 5;
+  opacity: 0; pointer-events: none;
+  transition: opacity 160ms var(--ease);
+}
+.plan-layer.is-visible { opacity: 1; pointer-events: auto; }
+
+/* Each zone sits at its EXACT shared-table screen coordinates */
+.zone-slot {
+  position: absolute;
+  /* left, top, width, height computed directly from shared world-to-screen table */
+  transition: opacity 280ms var(--ease);
+}
+.zone-slot.is-dimmed { opacity: 0; pointer-events: none; }
+.zone-slot.is-expanded { z-index: 9; }
+
+/* Visible zone frame inset 3px inside placeholder so hover scale NEVER crosses into neighbor! */
+.zone-frame {
+  position: absolute; inset: 3px;
+  border-radius: var(--r-zone);
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 38%, transparent);
+  padding: var(--zpad-t, 32px) var(--zpad-x, 16px) var(--zpad-b, 14px) var(--zpad-x, 16px);
+  transform-origin: center center;
+  transition:
+    transform 180ms var(--ease),
+    border-color 180ms var(--ease),
+    background-color 180ms var(--ease),
+    box-shadow 180ms var(--ease);
+}
+.zone-frame.is-frame-hover {
+  transform: scale(1.012);
+  border-color: color-mix(in srgb, var(--accent) 70%, var(--line));
+  background: color-mix(in srgb, var(--surface) 56%, var(--zone-hover-bg));
+  box-shadow: var(--zone-shadow);
+  cursor: pointer;
+}
+.zone-slot.is-expanded .zone-frame {
+  transform: none;
+  border-color: var(--line);
+  background: color-mix(in srgb, var(--surface) 30%, transparent);
+  box-shadow: none;
+  padding: 40px 16px 16px 16px;
+  cursor: default;
+}
+
+/* Zone header sitting cleanly centered inside top outer frame band without shifting 5x5 grid centers! */
+.zone-head {
+  position: absolute; left: 16px; right: 16px; top: 7px; height: 18px;
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 11.5px; color: var(--ink-3);
+  pointer-events: none;
+}
+.zone-slot.is-expanded .zone-head { top: 10px; left: 16px; right: 16px; height: 22px; font-size: var(--t-small); }
+.zone-head-left { display: flex; align-items: baseline; gap: 12px; }
+.zone-head b { font: 600 13px/1 var(--font-serif); color: var(--ink-2); }
+.zone-slot.is-expanded .zone-head b { font-size: 15px; color: var(--ink); }
+.zone-head em { font-style: normal; font-family: var(--font-mono); color: var(--ink-2); }
+.zone-head .is-fault em { color: var(--fault); font-weight: 700; }
+.zone-head .is-warn em { color: var(--warning); }
+.zone-head-hint {
+  font-size: 11px; color: var(--accent); opacity: 0;
+  transition: opacity 150ms var(--ease);
+}
+.zone-frame.is-frame-hover .zone-head-hint { opacity: 1; }
+.zone-slot.is-expanded .zone-head-hint { opacity: 0; }
+
+/* In 25-device mode, quiet A/B/C/D zone tabs right on the zone header */
+.zone-tabs {
+  display: none; align-items: center; gap: 4px; pointer-events: auto;
+}
+.zone-slot.is-expanded .zone-tabs { display: inline-flex; }
+.zone-tabs button {
+  height: 22px; padding: 0 8px; border-radius: 5px;
+  border: 1px solid transparent; background: transparent;
+  font-size: var(--t-micro); color: var(--ink-3);
+  transition: all var(--m-quick) var(--ease);
+}
+.zone-tabs button:hover { color: var(--ink); background: var(--surface-sunk); }
+.zone-tabs button.is-on {
+  color: var(--ink); background: var(--surface-sunk); border-color: var(--line-strong);
+}
+
+/* 5x5 Tile Grid inside zone-frame */
+.zone-grid {
+  position: relative; width: 100%; height: 100%;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-rows: repeat(5, minmax(0, 1fr));
+  gap: 7px;
+}
+.zone-slot.is-expanded .zone-grid { gap: 10px; }
+
+/* Sliding adjacent selection frame (only animates on adjacent mouse click!) */
+.sel-frame {
+  position: absolute; z-index: 6; pointer-events: none;
+  border: 2px solid var(--accent); border-radius: calc(var(--r-tile) + 2px);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+  opacity: 0;
+}
+.sel-frame.is-sliding {
+  transition: left 105ms var(--ease), top 105ms var(--ease), width 105ms var(--ease), height 105ms var(--ease);
+}
+
+/* Printer Tile — 4 Independent Visual Channels (Claude Exact Grammar) */
+.tile {
+  position: relative; min-width: 0; min-height: 0;
+  border: 1px solid var(--line-strong); border-radius: var(--r-tile);
+  background: var(--surface); text-align: left; cursor: pointer;
+  transition: border-color var(--m-quick) var(--ease), background-color var(--m-theme) var(--ease);
+}
+.tile:hover { border-color: var(--ink-3); }
+.tile-base {
+  position: absolute; inset: 0; border-radius: inherit; overflow: hidden;
+  display: flex; flex-direction: column; justify-content: space-between;
+  padding: 5px 7px;
+  transition: filter var(--m-base), opacity var(--m-base);
+}
+.zone-slot.is-expanded .tile-base { padding: 10px 12px; }
+
+.tile-fill {
+  position: absolute; left: 0; right: 0; bottom: 0; pointer-events: none;
+  background: var(--printing-fill);
+  transition: height 600ms linear, background-color var(--m-theme) var(--ease);
+}
+.tile.st-paused .tile-fill {
+  background: repeating-linear-gradient(-45deg, var(--paused-fill) 0 6px, transparent 6px 10px);
+}
+.tile-top, .tile-mid, .tile-bot { position: relative; z-index: 2; }
+.tile-top { display: flex; align-items: baseline; justify-content: space-between; gap: 3px; white-space: nowrap; }
+.tile-id { font: 600 12px/1.1 var(--font-serif); color: var(--ink); }
+.zone-slot.is-expanded .tile-id { font-size: 16px; }
+.tile-temp { font: 500 11px/1.1 var(--font-mono); color: var(--ink-2); }
+.zone-slot.is-expanded .tile-temp { font-size: 13.5px; }
+
+.tile-bot {
+  display: flex; align-items: center; justify-content: space-between; gap: 4px;
+  font-size: var(--t-micro); color: var(--ink-3); min-height: 15px;
+}
+.tile-state { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile.st-printing .tile-state { color: var(--printing); font-weight: 600; }
+.tile.st-paused .tile-state { color: var(--paused); font-weight: 600; }
+.tile.has-fault .tile-state { color: var(--fault); font-weight: 600; }
+
+/* Extra 2 decision metrics revealed ONLY after 100→25 settles (final 110ms) */
+.tile-extra {
+  display: none; position: relative; z-index: 2;
+  margin-top: auto; padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  justify-content: space-between; align-items: baseline;
+  font: 500 11.5px/1 var(--font-mono); color: var(--ink-2);
+  opacity: 0; transform: translateY(3px);
+  transition: opacity 130ms var(--ease), transform 130ms var(--ease);
+}
+.zone-slot.is-expanded .tile-extra { display: flex; }
+.zone-slot.is-expanded.details-in .tile-extra { opacity: 1; transform: translateY(0); }
+.tile-extra span { font-family: var(--font-sans); font-size: 10.5px; color: var(--ink-3); margin-right: 3px; }
+.tile-extra .is-low { color: var(--warning); font-weight: 600; }
+
+/* Offline channel: dashed frame + desaturated base */
+.tile.is-off { border: 1.5px dashed var(--offline); background: transparent; }
+.tile.is-off .tile-base { filter: grayscale(1); opacity: .55; }
+
+/* Stale channel: subtle 45deg hatch + muted temp */
+.tile-hatch {
+  display: none; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 1;
+  background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--stale) 48%, transparent) 0 1px, transparent 1px 6px);
+}
+.tile.is-stale .tile-hatch { display: block; }
+.tile.is-stale .tile-temp { color: var(--ink-3); font-weight: 400; }
+
+/* Physical fault channel: solid corner flag, NEVER desaturated */
+.tile-flag {
+  display: none; position: absolute; top: -1px; right: -1px; width: 19px; height: 19px; z-index: 3;
+  border-top-right-radius: var(--r-tile); background: var(--fault);
+  clip-path: polygon(0 0, 100% 0, 100% 100%);
+}
+.tile.has-fault .tile-flag { display: block; }
+.tile.has-fault:not(.is-off) { border-color: color-mix(in srgb, var(--fault) 55%, var(--line-strong)); }
+
+/* Unacknowledged alarm channel: direct child of .tile so offline grayscale NEVER mutes it, positioned bottom-right so ID digits are NEVER obscured! */
+.tile-badge {
+  display: none; position: absolute; right: 6px; bottom: 5px; z-index: 4;
+  width: 15px; height: 15px; place-items: center;
+  color: #fff; font: 700 9px/1 var(--font-sans); pointer-events: none;
+}
+.tile.has-badge .tile-badge { display: grid; }
+.tile.sev-info .tile-badge { background: var(--info); border-radius: 50%; }
+.tile.sev-warning .tile-badge { background: var(--warning); clip-path: polygon(50% 0, 100% 95%, 0 95%); padding-top: 3px; width: 16px; }
+.tile.sev-critical .tile-badge { background: var(--critical); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); width: 16px; height: 16px; }
+.zone-slot.is-expanded .tile-badge { width: 18px; height: 18px; font-size: 10px; right: 12px; bottom: 38px; }
+
+@media (max-width: 1440px) {
+  .zone-slot:not(.is-expanded) .tile-base { padding: 4px 5px; }
+  .zone-slot:not(.is-expanded) .tile-id { font-size: 11px; }
+  .zone-slot:not(.is-expanded) .tile-temp { font-size: 10px; }
+  .zone-slot:not(.is-expanded) .tile-bot { font-size: 10px; }
+}
+
+/* =========================================================================
+ * Right Calm Inspector — 100% Claude Borderless Editorial Typography
+ * Balanced vertical cadence: fits completely above fold at 1600x900 with zero scrollbar!
+ * ========================================================================= */
+.inspector {
+  grid-area: insp;
+  overflow-y: auto; background: var(--surface);
+  border-left: 1px solid var(--line);
+  padding: 14px 20px 14px;
+  transition: background-color var(--m-theme) var(--ease), border-color var(--m-theme) var(--ease);
+  z-index: 15;
+}
+.insp-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.insp-head h2 { font: 600 22px/1.1 var(--font-serif); color: var(--ink); letter-spacing: .01em; }
+.insp-addr { margin-top: 4px; font-size: var(--t-small); color: var(--ink-3); display: flex; align-items: center; gap: 8px; }
+.insp-addr .other-zone-note {
+  font-size: 11px; color: var(--accent); padding: 1px 6px; border-radius: 4px;
+  background: var(--accent-soft);
+}
+.insp-nav { display: flex; gap: 4px; }
+
+/* 5-row hairline status table (fixed row height, zero layout jump) */
+.srows { margin-top: 10px; border-top: 1px solid var(--line); }
+.srow {
+  display: grid; grid-template-columns: 10px 84px 1fr; align-items: center; gap: 8px;
+  height: 26px; border-bottom: 1px solid var(--line);
+  font-size: var(--t-small); color: var(--ink-3);
+}
+.srow i { width: 8px; height: 8px; border-radius: 2px; border: 1px solid var(--line-strong); }
+.srow b { font-weight: 500; color: var(--ink-2); text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.srow.tone-run i { background: var(--printing); border-color: var(--printing); }
+.srow.tone-run b { color: var(--ink); font-weight: 600; }
+.srow.tone-off i { border: 1.5px dashed var(--offline); background: transparent; }
+.srow.tone-off b { color: var(--offline); }
+.srow.tone-stale i { background: repeating-linear-gradient(45deg, var(--stale) 0 1px, transparent 1px 3px); border-color: var(--stale); }
+.srow.tone-stale b { color: var(--stale); }
+.srow.tone-fault i { background: var(--fault); border-color: var(--fault); clip-path: polygon(0 0, 100% 0, 100% 100%); border-radius: 0; }
+.srow.tone-fault b { color: var(--fault); font-weight: 600; }
+.srow.tone-badge i { background: var(--critical); border: 0; clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); border-radius: 0; }
+.srow.tone-badge b { color: var(--critical); font-weight: 600; }
+
+/* Inspector sections */
+.insp-sec { margin-top: 13px; }
+.insp-sec-head {
+  display: flex; align-items: baseline; justify-content: space-between;
+  margin-bottom: 6px; font-size: var(--t-small); color: var(--ink-3);
+}
+.insp-sec-head h3 { font: 600 12px/1 var(--font-sans); letter-spacing: .05em; color: var(--ink-3); }
+.insp-sec-head .probe-badge {
+  font: 500 11px/1 var(--font-mono); color: var(--accent);
+  min-height: 14px;
+}
+
+/* Split Dual Adaptive Sparklines (Claude Exact Borderless Style + Synchronized Cursor + Event Ticks) */
+.mchart { position: relative; }
+.mchart + .mchart { margin-top: 8px; }
+.mc-head {
+  display: flex; align-items: baseline; gap: 8px; margin-bottom: 2px;
+  font-size: var(--t-micro); color: var(--ink-3);
+}
+.mc-head span { color: var(--ink-2); font-weight: 600; }
+.mc-head em { font-style: normal; font-family: var(--font-mono); }
+.mc-head .mc-lim { margin-left: auto; color: var(--fault); font-family: var(--font-mono); }
+.spark-svg { width: 100%; height: 50px; display: block; overflow: visible; cursor: crosshair; }
+.ch-grid { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.ch-ax { font: 10px var(--font-mono); fill: var(--ink-3); text-anchor: end; }
+.ch-zone { fill: var(--fault); opacity: .07; }
+.ch-limit { stroke: var(--fault); stroke-width: 1; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; opacity: .82; }
+.ch-hot { fill: none; stroke: var(--ink); stroke-width: 1.65; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
+.ch-bed { fill: none; stroke: var(--ink-3); stroke-width: 1.25; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.ch-over { fill: none; stroke: var(--fault); stroke-width: 2.1; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.ch-dot { fill: var(--accent); }
+.ch-dot.is-over { fill: var(--fault); }
+.ch-cursor { stroke: var(--accent); stroke-width: 1; stroke-dasharray: 2 2; vector-effect: non-scaling-stroke; opacity: .85; }
+.ch-cursor-dot { fill: var(--surface); stroke: var(--accent); stroke-width: 1.8; }
+
+/* Shared Event Tick Baseline under both curves (Codex Gem ③) */
+.event-track {
+  position: relative; height: 20px; margin-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.ev-tick {
+  position: absolute; top: -1px; transform: translateX(-50%);
+  border: 0; background: transparent; padding: 0 5px 2px;
+  display: flex; flex-direction: column; align-items: center; gap: 1px;
+  font-size: 10px; color: var(--ink-3);
+}
+.ev-tick i { display: block; width: 2px; height: 7px; border-radius: 1px; background: var(--ink-3); }
+.ev-tick.ev-raise i { background: var(--fault); height: 9px; }
+.ev-tick.ev-ack i { background: var(--accent); height: 8px; }
+.ev-tick.ev-rec i { background: var(--printing); height: 8px; }
+.ev-tick:hover, .ev-tick.is-active { color: var(--ink); }
+.ev-readout {
+  min-height: 15px; margin-top: 2px;
+  font: 400 11px/1.25 var(--font-mono); color: var(--ink-2);
+}
+
+/* Borderless 6-Metric Grid (exact Claude .rds proportions — ZERO gray boxes!) */
+.rds {
+  display: grid; grid-template-columns: repeat(3, 1fr);
+  gap: 10px 10px; margin-top: 10px;
+}
+.rd span { display: block; font-size: var(--t-micro); color: var(--ink-3); margin-bottom: 1px; }
+.rd b { font: 500 17px/1.2 var(--font-mono); letter-spacing: -.02em; color: var(--ink); }
+.rd b.is-hot { color: var(--fault); }
+.rd b.is-ghost { color: var(--ink-3); font-weight: 400; }
+.rd small { margin-left: 3px; font: 400 11px var(--font-sans); color: var(--ink-3); }
+.na { color: var(--ink-3); border-bottom: 1px dotted var(--ink-3); font-weight: 400; }
+
+/* Job & Filament Bars (clean hairline editorial) */
+.job { display: grid; gap: 6px; }
+.job-row { display: flex; align-items: baseline; justify-content: space-between; font-size: var(--t-small); color: var(--ink-3); }
+.job-row b { font: 500 13px var(--font-mono); color: var(--ink); }
+.bar { position: relative; height: 5px; border-radius: 3px; background: var(--surface-sunk); overflow: hidden; }
+.bar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; background: var(--printing); transition: width 400ms linear; }
+.bar-fil i { background: var(--ink-3); }
+.bar-fil.is-low i { background: var(--warning); }
+.bar em { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--ink-2); opacity: .65; }
+
+/* Principle-Clear Fault Controls (uniform aligned 2x2 grid, zero jagged buttons!) */
+.cmd-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.cmd-receipt {
+  margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--line);
+  min-height: 20px; display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  font-size: var(--t-micro); color: var(--ink-3);
+}
+.cmd-receipt b { font-weight: 500; color: var(--ink-2); }
+.cmd-receipt em { font-style: normal; font-family: var(--font-mono); color: var(--printing); white-space: nowrap; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="top-left">
+      <div class="brand">
+        <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+          <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>
+        </svg>
+        <span class="brand-name">FDM-Fleet</span>
+        <span class="brand-sub">车间集群管控 · 模拟交互演示</span>
+      </div>
+      <span class="top-sep"></span>
+      <div class="seg" id="modeSeg">
+        <button data-mode="3d" class="is-on" title="3D 任意视角下再次单击，直接回升至端正正视俯视角">3D 车间</button>
+        <button data-mode="2d" title="从 3D 正俯视平滑淡入 100 台平面；25 台模式下单击缩回 100 台">平面</button>
+      </div>
+    </div>
+
+    <div class="top-right">
+      <div class="clocks">
+        <span class="clk">工艺 <b id="clkProc">T+06:16:08</b> <em class="clk-badge" id="x10Badge">×10</em></span>
+        <span class="clk">真实 <b id="clkReal">01:25:12</b></span>
+      </div>
+      <div class="seg" id="speedSeg" title="10× 仅加速工艺时间，不改变真实时钟与 5 秒离线判定">
+        <button data-spd="1" class="is-on">1×</button>
+        <button data-spd="10">10×</button>
+      </div>
+      <button class="icon-btn" id="themeBtn" title="切换昼夜主题（暗炭 ⇄ 暖白瓷）" aria-label="切换昼夜主题">
+        <svg id="themeIcon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+          <circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="stage" id="stage" data-mode="3d">
+    <canvas id="glCanvas"></canvas>
+    <canvas class="addr-overlay" id="addrOverlay"></canvas>
+
+    <!-- Quiet borderless top-left zone summary (exact Claude rhythm) -->
+    <div class="zones-summary" id="zonesSummary"></div>
+
+    <!-- Pixel-registered 2D Plan Layer (100-device overview ⇄ 25-device single-zone spatial morph) -->
+    <div class="plan-layer" id="planLayer"></div>
+
+    <!-- Minimal quiet bottom line for 3D camera gestures & F-focus -->
+    <div class="stage-foot">
+      <div class="stage-foot-group only-3d">
+        <button class="foot-btn" id="btnPano" title="落回经典 40° 立体全景">全景</button>
+        <button class="foot-btn" id="btnFocus" title="聚焦当前选中机位（F 键）；聚焦下方向键同角度比机">聚焦选中 · F</button>
+        <span id="stageHint" style="margin-left:4px;">左拖旋转 · 右/中拖平移 · 滚轮指点缩放 · 再点「3D 车间」正俯回正</span>
+      </div>
+      <div class="stage-foot-group">
+        <span id="stageStatus"></span>
+      </div>
+    </div>
+  </main>
+
+  <aside class="inspector" id="inspector"></aside>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  const prefersReduced = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const easeOut = t => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
+  const easeInOut = t => {
+    const x = clamp(t, 0, 1);
+    return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+  };
+
+  // =========================================================================
+  // 1. Unified Shared World Coordinate Table (Single Source of Truth for 3D & 2D)
+  // =========================================================================
+  // Exact 1.45:1 workshop proportions matching Claude & V1 2D full-stage 4-zone layout
+  // (100 landscape ~1.62:1 tiles filling the stage) while keeping 3D printers true 1:1:1 hardware!
+  const CELL_X = 2.12;
+  const CELL_Z = 1.36;
+  const ZONE_INNER_X = CELL_X * 5;        // 10.60
+  const ZONE_INNER_Z = CELL_Z * 5;        // 6.80
+  const ZONE_MX = 0.34;                   // left/right outer frame hit-band (~17px at 1600px)
+  const ZONE_MT = 0.66;                   // top outer frame header hit-band (~33px at 1600px)
+  const ZONE_MB = 0.28;                   // bottom outer frame hit-band (~14px at 1600px)
+  const ZONE_W  = ZONE_INNER_X + ZONE_MX * 2; // 11.28
+  const ZONE_D  = ZONE_INNER_Z + ZONE_MT + ZONE_MB; // 7.74
+  const AISLE_X = 0.72;                   // clear horizontal aisle (~36px, zero hover overlap!)
+  const AISLE_Z = 0.60;                   // clear vertical aisle (~30px, zero hover overlap!)
+  const ZONE_CX = ZONE_W * 0.5 + AISLE_X * 0.5; // 6.00
+  const ZONE_CZ_TOP = -(AISLE_Z * 0.5 + ZONE_INNER_Z * 0.5 + ZONE_MB); // -3.98
+  const ZONE_CZ_BOT =  (AISLE_Z * 0.5 + ZONE_INNER_Z * 0.5 + ZONE_MT); // +4.36
+  const WORLD_SPAN_X = (ZONE_CX + ZONE_W * 0.5) * 2;                     // 23.28
+  const WORLD_SPAN_Z = (ZONE_CZ_BOT + ZONE_INNER_Z * 0.5 + ZONE_MB) * 2; // 16.08 (exact sym around 0!)
+  const FOV_DEG = 35;
+  const FOV_RAD = FOV_DEG * Math.PI / 180;
+
+  const ZONES = [
+    { key: 'A', label: 'A 区', cx: -ZONE_CX, cz: ZONE_CZ_TOP },
+    { key: 'B', label: 'B 区', cx:  ZONE_CX, cz: ZONE_CZ_TOP },
+    { key: 'C', label: 'C 区', cx: -ZONE_CX, cz: ZONE_CZ_BOT },
+    { key: 'D', label: 'D 区', cx:  ZONE_CX, cz: ZONE_CZ_BOT }
+  ];
+  function zoneWorldBounds(z) {
+    return {
+      minX: z.cx - ZONE_INNER_X * 0.5 - ZONE_MX,
+      maxX: z.cx + ZONE_INNER_X * 0.5 + ZONE_MX,
+      minZ: z.cz - ZONE_INNER_Z * 0.5 - ZONE_MT,
+      maxZ: z.cz + ZONE_INNER_Z * 0.5 + ZONE_MB
+    };
+  }
+
+  // =========================================================================
+  // 2. Seeded 100-Device Workshop State (Honest Simulation Data)
+  // =========================================================================
+  function makeRng(seed) {
+    let s = seed >>> 0;
+    return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+  }
+  const rng = makeRng(20261227);
+  const FAULT_TEXT = { 0: '无', 1: '喷头超温', 8: '电机堵转' };
+  const STATE_TEXT = { Printing: '打印中', Idle: '待机', Paused: '暂停', Fault: '故障' };
+
+  const HIST_LEN = 120;
+  const printers = [];
+  const byGrid = new Map(); // "gx,gz" -> printer (0..9, 0..9)
+
+  for (let zi = 0; zi < 4; zi++) {
+    const z = ZONES[zi];
+    const zCol = zi % 2;
+    const zRow = Math.floor(zi / 2);
+    for (let r = 0; r < 5; r++) {
+      for (let c = 0; c < 5; c++) {
+        const id = zi * 25 + r * 5 + c + 1;
+        const wx = z.cx + (c - 2) * CELL_X;
+        const wz = z.cz + (r - 2) * CELL_Z;
+        let state = 'Printing', offline = false, stale = false, staleSec = 0;
+        let faultMask = 0, unack = 0, sev = 'none';
+        let hotend = 214 + rng() * 18;
+        let bed = 61 + rng() * 9;
+        let progress = 10 + rng() * 84;
+        let filament = 580 + rng() * 1350;
+
+        if (id >= 95) { state = 'Idle'; hotend = 26 + rng() * 2.5; bed = 25 + rng() * 1.5; progress = 0; }
+        if (id === 58 || id === 64) { state = 'Paused'; hotend = 194 + rng() * 5; }
+        if (id === 7)  { offline = true; stale = true; staleSec = 42; faultMask = 1; unack = 1; sev = 'critical'; hotend = 276.4; }
+        if (id === 12) { state = 'Fault'; faultMask = 8; unack = 1; sev = 'critical'; hotend = 228.5; }
+        if (id === 19) { offline = true; staleSec = 18; }
+        if (id === 23) { unack = 1; sev = 'critical'; } // Recovered physically, still unacknowledged
+        if (id === 31) { stale = true; staleSec = 13; }
+        if (id === 52) { filament = 410; unack = 1; sev = 'info'; }
+        if (id === 68 || id === 86) { filament = 440; }
+        if (id === 37) { state = 'Printing'; hotend = 221.4; bed = 64.8; progress = 41.2; filament = 1460; }
+
+        const hHist = [], bHist = [], tHist = [];
+        const baseProc = 6 * 3600 + 16 * 60 + 8;
+        for (let k = 0; k < HIST_LEN; k++) {
+          const offset = HIST_LEN - 1 - k;
+          hHist.push(hotend + Math.sin(k * 0.28 + id) * 1.05 + (rng() - 0.5) * 0.9);
+          bHist.push(bed + Math.cos(k * 0.21 + id) * 0.38 + (rng() - 0.5) * 0.32);
+          tHist.push(baseProc - offset);
+        }
+        // Inject a crisp missing-sample gap on Printer 31 to showcase honest gap-breaking
+        if (id === 31) { for (let k = 74; k <= 80; k++) { hHist[k] = null; bHist[k] = null; } }
+
+        const gx = zCol * 5 + c;
+        const gz = zRow * 5 + r;
+        const p = {
+          id, code: String(id).padStart(3, '0'),
+          name: `Printer ${String(id).padStart(3, '0')}`,
+          zone: z.key, zoneIndex: zi, row: r + 1, col: c + 1, gx, gz,
+          x: wx, z: wz,
+          state, offline, stale, staleSec, faultMask, unack, sev,
+          targetFault: faultMask, // Used for principle-clear thermal ramp before threshold crossing!
+          hotend, bed, hotendLimit: id === 37 ? 260 : 265, bedLimit: 115,
+          heaterPower: state === 'Printing' ? 42 + rng() * 18 : (state === 'Idle' ? 0 : 14),
+          fanPct: state === 'Printing' ? 60 + rng() * 20 : 0,
+          feedRate: state === 'Printing' ? 34 + rng() * 10 : 0,
+          flowRate: state === 'Printing' ? 4400 + rng() * 900 : 0,
+          jobId: state === 'Idle' ? null : (50000 + id),
+          layer: state === 'Idle' ? 0 : Math.max(1, Math.round(progress * 0.85)),
+          totalLayers: 85,
+          progress, remainSec: state === 'Idle' ? 0 : Math.round((100 - progress) * 28),
+          filament,
+          phase: rng() * Math.PI * 2,
+          hHist, bHist, tHist,
+          // Chart Y-range hysteresis state (fast-expand, slow-contract)
+          hMin: null, hMax: null, bMin: null, bMax: null, showLim: false,
+          // Event ticks along the shared time baseline: { kind: 'raise'|'ack'|'rec', procSec, temp, label }
+          events: id === 23
+            ? [{ kind: 'raise', procSec: baseProc - 58, temp: 268.4, label: '触发时 268.4 ℃ · 喷头超温' },
+               { kind: 'rec',   procSec: baseProc - 24, temp: 226.1, label: '物理恢复 226.1 ℃ · 仍待确认' }]
+            : (id === 12
+              ? [{ kind: 'raise', procSec: baseProc - 44, temp: 229.0, label: '触发时 229.0 ℃ · 电机堵转' }]
+              : [])
+        };
+        printers.push(p);
+        byGrid.set(`${gx},${gz}`, p);
+      }
+    }
+  }
+
+  // =========================================================================
+  // 3. Global Single-Source UI / Transition / Theme / Camera State
+  // =========================================================================
+  const state = {
+    theme: 'dark',           // 'dark' | 'light'
+    themeT: 1.0,             // 1 = dark, 0 = light (smoothly interpolated over 320ms!)
+    themeTarget: 1.0,
+    mode: '3d',              // '3d' | 'to-2d' | '2d-100' | '2d-25' | 'to-3d'
+    expandedZone: null,      // 'A' | 'B' | 'C' | 'D' | null
+    selectedId: 37,
+    speed: 1,
+    processSec: 6 * 3600 + 16 * 60 + 8,
+    realSec: 1 * 3600 + 25 * 60 + 12,
+    probeIdx: -1,            // Shared oscilloscope cursor sample index (-1 = live)
+    activeEventIdx: -1,      // Clicked event tick index
+    cmdSeq: 1000,
+    lastReceipt: { text: '就绪 · 演示交互无外网依赖', status: '模拟态' },
+    inMacroFocus: false,
+    savedBeforeFocus: null,
+    // Layout metrics recomputed on resize
+    stageW: 1000, stageH: 700, pxPerUnit: 30, dTop: 28,
+    // Transition blend
+    bodyFade: 1.0,           // 3D printer body opacity during zenith alignment
+    transTimer: null,
+    transToken: 0
+  };
+
+  // =========================================================================
+  // 4. Matrix & Non-Flipping Fixed-Basis Perspective Camera (Zero Zenith Gimbal Flip!)
+  // =========================================================================
+  const M4 = {
+    mul(a, b) {
+      const o = new Float32Array(16);
+      for (let c = 0; c < 4; c++)
+        for (let r = 0; r < 4; r++)
+          o[c*4+r] = a[r]*b[c*4] + a[4+r]*b[c*4+1] + a[8+r]*b[c*4+2] + a[12+r]*b[c*4+3];
+      return o;
+    },
+    perspective(fov, aspect, near, far) {
+      const f = 1 / Math.tan(fov / 2), nf = 1 / (near - far);
+      const o = new Float32Array(16);
+      o[0] = f / aspect; o[5] = f; o[10] = (far + near) * nf; o[11] = -1; o[14] = 2 * far * near * nf;
+      return o;
+    },
+    // Fixed yaw-oriented basis: at yaw=0 & pitch=PI/2, right=[1,0,0], up=[0,0,-1] (back wall = top!)
+    viewFromRig(eye, yaw, pitch) {
+      const sy = Math.sin(yaw), cy = Math.cos(yaw);
+      const sp = Math.sin(pitch), cp = Math.cos(pitch);
+      // z-axis points FROM target TO eye
+      const zx = cp * sy, zy = sp, zz = cp * cy;
+      // right axis perpendicular in XZ plane (never degenerates even at pitch = PI/2!)
+      const rx = cy, ry = 0, rz = -sy;
+      // camera up = z x right
+      const ux = zy * rz - zz * ry;
+      const uy = zz * rx - zx * rz;
+      const uz = zx * ry - zy * rx;
+      return new Float32Array([
+        rx, ux, zx, 0,
+        ry, uy, zy, 0,
+        rz, uz, zz, 0,
+        -(rx*eye[0] + ry*eye[1] + rz*eye[2]),
+        -(ux*eye[0] + uy*eye[1] + uz*eye[2]),
+        -(zx*eye[0] + zy*eye[1] + zz*eye[2]),
+        1
+      ]);
+    },
+    trs(tx, ty, tz, sx, sy, sz) {
+      return new Float32Array([sx,0,0,0, 0,sy,0,0, 0,0,sz,0, tx,ty,tz,1]);
+    },
+    invert(m) {
+      const inv = new Float32Array(16);
+      inv[0]=m[5]*m[10]*m[15]-m[5]*m[11]*m[14]-m[9]*m[6]*m[15]+m[9]*m[7]*m[14]+m[13]*m[6]*m[11]-m[13]*m[7]*m[10];
+      inv[4]=-m[4]*m[10]*m[15]+m[4]*m[11]*m[14]+m[8]*m[6]*m[15]-m[8]*m[7]*m[14]-m[12]*m[6]*m[11]+m[12]*m[7]*m[10];
+      inv[8]=m[4]*m[9]*m[15]-m[4]*m[11]*m[13]-m[8]*m[5]*m[15]+m[8]*m[7]*m[13]+m[12]*m[5]*m[11]-m[12]*m[7]*m[9];
+      inv[12]=-m[4]*m[9]*m[14]+m[4]*m[10]*m[13]+m[8]*m[5]*m[14]-m[8]*m[6]*m[13]-m[12]*m[5]*m[10]+m[12]*m[6]*m[9];
+      inv[1]=-m[1]*m[10]*m[15]+m[1]*m[11]*m[14]+m[9]*m[2]*m[15]-m[9]*m[3]*m[14]-m[13]*m[2]*m[11]+m[13]*m[3]*m[10];
+      inv[5]=m[0]*m[10]*m[15]-m[0]*m[11]*m[14]-m[8]*m[2]*m[15]+m[8]*m[3]*m[14]+m[12]*m[2]*m[11]-m[12]*m[3]*m[10];
+      inv[9]=-m[0]*m[9]*m[15]+m[0]*m[11]*m[13]+m[8]*m[1]*m[15]-m[8]*m[3]*m[13]-m[12]*m[1]*m[11]+m[12]*m[3]*m[9];
+      inv[13]=m[0]*m[9]*m[14]-m[0]*m[10]*m[13]-m[8]*m[1]*m[14]+m[8]*m[2]*m[13]+m[12]*m[1]*m[10]-m[12]*m[2]*m[9];
+      inv[2]=m[1]*m[6]*m[15]-m[1]*m[7]*m[14]-m[5]*m[2]*m[15]+m[5]*m[3]*m[14]+m[13]*m[2]*m[7]-m[13]*m[3]*m[6];
+      inv[6]=-m[0]*m[6]*m[15]+m[0]*m[7]*m[14]+m[4]*m[2]*m[15]-m[4]*m[3]*m[14]-m[12]*m[2]*m[7]+m[12]*m[3]*m[6];
+      inv[10]=m[0]*m[5]*m[15]-m[0]*m[7]*m[13]-m[4]*m[1]*m[15]+m[4]*m[3]*m[13]+m[12]*m[1]*m[7]-m[12]*m[3]*m[5];
+      inv[14]=-m[0]*m[5]*m[14]+m[0]*m[6]*m[13]+m[4]*m[1]*m[14]-m[4]*m[2]*m[13]-m[12]*m[1]*m[6]+m[12]*m[2]*m[5];
+      inv[3]=-m[1]*m[6]*m[11]+m[1]*m[7]*m[10]+m[5]*m[2]*m[11]-m[5]*m[3]*m[10]-m[9]*m[2]*m[7]+m[9]*m[3]*m[6];
+      inv[7]=m[0]*m[6]*m[11]-m[0]*m[7]*m[10]-m[4]*m[2]*m[11]+m[4]*m[3]*m[10]+m[8]*m[2]*m[7]-m[8]*m[3]*m[6];
+      inv[11]=-m[0]*m[5]*m[11]+m[0]*m[7]*m[9]+m[4]*m[1]*m[11]-m[4]*m[3]*m[9]-m[8]*m[1]*m[7]+m[8]*m[3]*m[5];
+      inv[15]=m[0]*m[5]*m[10]-m[0]*m[6]*m[9]-m[4]*m[1]*m[10]+m[4]*m[2]*m[9]+m[8]*m[1]*m[6]-m[8]*m[2]*m[5];
+      let det = m[0]*inv[0] + m[1]*inv[4] + m[2]*inv[8] + m[3]*inv[12];
+      if (!det) return null;
+      det = 1 / det;
+      for (let i = 0; i < 16; i++) inv[i] *= det;
+      return inv;
+    },
+    project(vp, x, y, z, w, h) {
+      const cx = vp[0]*x + vp[4]*y + vp[8]*z + vp[12];
+      const cy = vp[1]*x + vp[5]*y + vp[9]*z + vp[13];
+      const cw = vp[3]*x + vp[7]*y + vp[11]*z + vp[15];
+      if (cw <= 0.0001) return null;
+      return { x: (cx/cw * 0.5 + 0.5) * w, y: (0.5 - cy/cw * 0.5) * h };
+    },
+    ray(invVP, sx, sy, w, h) {
+      const nx = (sx / w) * 2 - 1, ny = 1 - (sy / h) * 2;
+      const pt = nz => {
+        const x = invVP[0]*nx + invVP[4]*ny + invVP[8]*nz + invVP[12];
+        const y = invVP[1]*nx + invVP[5]*ny + invVP[9]*nz + invVP[13];
+        const z = invVP[2]*nx + invVP[6]*ny + invVP[10]*nz + invVP[14];
+        const cw = invVP[3]*nx + invVP[7]*ny + invVP[11]*nz + invVP[15] || 1;
+        return [x/cw, y/cw, z/cw];
+      };
+      const p0 = pt(-1), p1 = pt(1);
+      const dx = p1[0]-p0[0], dy = p1[1]-p0[1], dz = p1[2]-p0[2];
+      const l = Math.hypot(dx, dy, dz) || 1;
+      return { o: p0, d: [dx/l, dy/l, dz/l] };
+    }
+  };
+
+  // =========================================================================
+  // 5. Camera State & Interruptible Tween Engine
+  // =========================================================================
+  function getPanoPose() {
+    // Classic ~36° azimuth, ~37° elevation panorama framing ALL 100 printers + 4 zone labels with clean studio breathing room
+    const dist = clamp(state.dTop * 1.27, 31.0, 46.0);
+    return { yaw: 0.60, pitch: 0.64, dist, tx: 0.20, tz: -0.45 };
+  }
+  function getZenithPose() {
+    // Exact perpendicular overhead true-perspective pose matching 2D plan <= 0.5 CSS px!
+    return { yaw: 0.0, pitch: Math.PI / 2, dist: state.dTop, tx: 0.0, tz: 0.0 };
+  }
+
+  const cam = { yaw: 0.60, pitch: 0.64, dist: 35.5, tx: 0.20, tz: -0.45 };
+  const goalCam = { ...cam };
+  let camAnim = null; // { from, to, start, dur, onDone }
+  let lastVP = new Float32Array(16), lastInvVP = new Float32Array(16), lastEye = [14, 14, 14];
+
+  function shortestYaw(from, to) {
+    let diff = ((to - from + Math.PI) % (Math.PI * 2)) - Math.PI;
+    if (diff < -Math.PI) diff += Math.PI * 2;
+    return from + diff;
+  }
+
+  function animateCam(to, dur, onDone) {
+    const d = prefersReduced() ? 1 : dur;
+    const from = { ...cam };
+    const normTo = { ...to, yaw: shortestYaw(from.yaw, to.yaw) };
+    Object.assign(goalCam, normTo);
+    camAnim = { from, to: normTo, start: performance.now(), dur: d, onDone: onDone || null };
+  }
+
+  function cancelCamAnim() {
+    camAnim = null;
+    Object.assign(goalCam, cam);
+  }
+
+  function clampFreeGoal() {
+    goalCam.pitch = clamp(goalCam.pitch, 0.24, 1.48); // Free drag stays safely below zenith
+    goalCam.dist = clamp(goalCam.dist, 4.8, Math.max(46.0, state.dTop * 1.45));
+    goalCam.tx = clamp(goalCam.tx, -11.2, 11.2);
+    goalCam.tz = clamp(goalCam.tz, -9.2, 9.2);
+  }
+
+  function computeStageRegistration() {
+    const stageEl = document.getElementById('stage');
+    const r = stageEl.getBoundingClientRect();
+    state.stageW = Math.max(320, r.width);
+    state.stageH = Math.max(240, r.height);
+    // Match Claude & V1 full-stage 2D padding (~24px horizontal, ~22px vertical)
+    const padX = Math.max(22, Math.min(30, state.stageW * 0.022));
+    const padTop = 22;
+    const padBot = 22;
+    const availW = Math.max(200, state.stageW - padX * 2);
+    const availH = Math.max(180, state.stageH - padTop - padBot);
+    state.pxPerUnit = Math.min(availW / WORLD_SPAN_X, availH / WORLD_SPAN_Z);
+    // Exact distance so y=0 world plane projects 1:1 to pxPerUnit!
+    state.dTop = state.stageH / (2 * state.pxPerUnit * Math.tan(FOV_RAD / 2));
+    layout2DZones();
+  }
+
+  function worldTo2D(wx, wz) {
+    // Center of stage corresponds to world (0, 0) at exact zenith!
+    return {
+      x: state.stageW * 0.5 + wx * state.pxPerUnit,
+      y: state.stageH * 0.5 + wz * state.pxPerUnit
+    };
+  }
+
+  // =========================================================================
+  // 6. WebGL Real 3D Workshop (Day/Night Interpolated PBR + Andon Lamp + Etched Ticks)
+  // =========================================================================
+  const PAL = {
+    light: {
+      bg: [0.953, 0.933, 0.898],
+      floorIn: [0.980, 0.968, 0.945],
+      floorOut: [0.953, 0.933, 0.898],
+      gridMaj: [0.80, 0.76, 0.70],
+      gridMin: [0.89, 0.86, 0.81],
+      aisle: [0.76, 0.70, 0.62],
+      plinth: [0.975, 0.964, 0.942],
+      plinthEdge: [0.84, 0.80, 0.73],
+      chassis: [0.95, 0.94, 0.92],
+      frame: [0.68, 0.66, 0.63],
+      bed: [0.27, 0.25, 0.23],
+      head: [0.24, 0.22, 0.20],
+      printing: [0.31, 0.50, 0.36],
+      idle: [0.62, 0.58, 0.52],
+      paused: [0.66, 0.49, 0.13],
+      offline: [0.58, 0.55, 0.51],
+      fault: [0.82, 0.09, 0.17],
+      accent: [0.72, 0.34, 0.18],
+      tickBase: [0.74, 0.70, 0.63],
+      ambient: 0.64, spec: 0.16, shadowA: 0.14
+    },
+    dark: {
+      bg: [0.098, 0.090, 0.078],
+      floorIn: [0.145, 0.135, 0.120],
+      floorOut: [0.098, 0.090, 0.078],
+      gridMaj: [0.26, 0.24, 0.20],
+      gridMin: [0.17, 0.16, 0.14],
+      aisle: [0.30, 0.26, 0.21],
+      plinth: [0.132, 0.122, 0.108],
+      plinthEdge: [0.24, 0.22, 0.19],
+      chassis: [0.185, 0.175, 0.160],
+      frame: [0.28, 0.265, 0.245],
+      bed: [0.11, 0.105, 0.10],
+      head: [0.74, 0.70, 0.64],
+      printing: [0.52, 0.72, 0.57],
+      idle: [0.50, 0.47, 0.42],
+      paused: [0.84, 0.66, 0.27],
+      offline: [0.36, 0.34, 0.31],
+      fault: [1.0, 0.27, 0.33],
+      accent: [0.89, 0.53, 0.37],
+      tickBase: [0.40, 0.37, 0.32],
+      ambient: 0.46, spec: 0.26, shadowA: 0.26
+    }
+  };
+  function mix3(a, b, t) { return [a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t, a[2]+(b[2]-a[2])*t]; }
+  function curPal(t) {
+    const L = PAL.light, D = PAL.dark, o = {};
+    for (const k of Object.keys(L)) {
+      o[k] = Array.isArray(L[k]) ? mix3(L[k], D[k], t) : lerp(L[k], D[k], t);
+    }
+    return o;
+  }
+
+  const glCanvas = document.getElementById('glCanvas');
+  const addrCanvas = document.getElementById('addrOverlay');
+  const addrCtx = addrCanvas.getContext('2d');
+  const gl = glCanvas.getContext('webgl', { antialias: true, alpha: false, powerPreference: 'high-performance' });
+  const hasDeriv = gl && gl.getExtension('OES_standard_derivatives');
+
+  let progFloor, progSolid, bufCube, bufFloor, locF, locS;
+  if (gl) {
+    const mk = (type, src) => {
+      const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh); return sh;
+    };
+    const prog = (vs, fs) => {
+      const p = gl.createProgram();
+      gl.attachShader(p, mk(gl.VERTEX_SHADER, vs));
+      gl.attachShader(p, mk(gl.FRAGMENT_SHADER, fs));
+      gl.linkProgram(p);
+      return p;
+    };
+
+    const floorVS = `
+      attribute vec3 aPos;
+      uniform mat4 uVP;
+      varying vec3 vW;
+      void main() { vW = aPos; gl_Position = uVP * vec4(aPos, 1.0); }
+    `;
+    const floorFS = `
+      ${hasDeriv ? '#extension GL_OES_standard_derivatives : enable' : ''}
+      precision highp float;
+      varying vec3 vW;
+      uniform vec3 uBg, uIn, uOut, uGMaj, uGMin, uAisle;
+      float gLine(vec2 p, vec2 stepS, float w) {
+        vec2 c = p / stepS;
+        vec2 g = abs(fract(c - 0.5) - 0.5);
+        ${hasDeriv
+          ? 'vec2 fw = max(fwidth(c), vec2(0.0005)); vec2 a = g / (fw * w); return 1.0 - min(min(a.x, a.y), 1.0);'
+          : 'return 1.0 - smoothstep(0.0, 0.022 * w, min(g.x, g.y));'}
+      }
+      void main() {
+        float r = length(vW.xz);
+        float pool = smoothstep(32.0, 3.0, r);
+        vec3 col = mix(uOut, uIn, pool);
+
+        // Two-tier distance-faded crisp engineering ticks (aligned with bay pitch, zero moiré)
+        float fade = smoothstep(34.0, 8.5, r);
+        float g1 = gLine(vW.xz, vec2(2.12, 1.36), 0.95) * 0.34;
+        float g2 = gLine(vW.xz, vec2(10.60, 6.80), 1.25) * 0.62;
+        col = mix(col, uGMin, g1 * fade);
+        col = mix(col, uGMaj, g2 * fade);
+
+        // Subtle central cross-aisle seam
+        float inSpan = smoothstep(12.6, 11.4, abs(vW.x)) * smoothstep(9.2, 8.0, abs(vW.z));
+        float seamX = smoothstep(0.036, 0.008, abs(vW.x)) * 0.55;
+        float seamZ = smoothstep(0.036, 0.008, abs(vW.z)) * 0.55;
+        col = mix(col, uAisle, clamp(max(seamX, seamZ), 0.0, 1.0) * inSpan);
+
+        float fog = smoothstep(21.0, 42.0, r);
+        col = mix(col, uBg, fog);
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `;
+
+    const solidVS = `
+      attribute vec3 aPos, aNorm;
+      uniform mat4 uVP, uModel;
+      varying vec3 vN, vW;
+      void main() {
+        vec4 wp = uModel * vec4(aPos, 1.0);
+        vW = wp.xyz; vN = normalize(aNorm);
+        gl_Position = uVP * wp;
+      }
+    `;
+    const solidFS = `
+      precision highp float;
+      varying vec3 vN, vW;
+      uniform vec3 uColor, uEmissive, uLight, uEye, uBg;
+      uniform float uAlpha, uDesat, uAmb, uSpec;
+      void main() {
+        vec3 N = normalize(vN), L = normalize(uLight), V = normalize(uEye - vW);
+        vec3 H = normalize(L + V);
+        float diff = max(dot(N, L), 0.0);
+        float hemi = N.y * 0.5 + 0.5;
+        float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.12;
+        float spec = pow(max(dot(N, H), 0.0), 40.0) * uSpec;
+        vec3 base = uColor;
+        if (uDesat > 0.01) {
+          float lum = dot(base, vec3(0.299, 0.587, 0.114));
+          base = mix(base, vec3(lum), uDesat);
+        }
+        float lit = uAmb * (0.80 + 0.25 * hemi) + diff * (1.0 - uAmb * 0.56) + rim;
+        vec3 col = base * lit + vec3(spec) + uEmissive;
+        float fog = smoothstep(28.0, 50.0, length(vW.xz));
+        col = mix(col, uBg, fog * 0.45);
+        gl_FragColor = vec4(col, uAlpha);
+      }
+    `;
+
+    progFloor = prog(floorVS, floorFS);
+    progSolid = prog(solidVS, solidFS);
+
+    const cubeV = new Float32Array([
+      -0.5,1,-0.5,0,1,0, -0.5,1,0.5,0,1,0, 0.5,1,0.5,0,1,0, -0.5,1,-0.5,0,1,0, 0.5,1,0.5,0,1,0, 0.5,1,-0.5,0,1,0,
+      -0.5,0,0.5,0,0,1, 0.5,0,0.5,0,0,1, 0.5,1,0.5,0,0,1, -0.5,0,0.5,0,0,1, 0.5,1,0.5,0,0,1, -0.5,1,0.5,0,0,1,
+      0.5,0,-0.5,0,0,-1, -0.5,0,-0.5,0,0,-1, -0.5,1,-0.5,0,0,-1, 0.5,0,-0.5,0,0,-1, -0.5,1,-0.5,0,0,-1, 0.5,1,-0.5,0,0,-1,
+      0.5,0,0.5,1,0,0, 0.5,0,-0.5,1,0,0, 0.5,1,-0.5,1,0,0, 0.5,0,0.5,1,0,0, 0.5,1,-0.5,1,0,0, 0.5,1,0.5,1,0,0,
+      -0.5,0,-0.5,-1,0,0, -0.5,0,0.5,-1,0,0, -0.5,1,0.5,-1,0,0, -0.5,0,-0.5,-1,0,0, -0.5,1,0.5,-1,0,0, -0.5,1,-0.5,-1,0,0,
+      -0.5,0,-0.5,0,-1,0, 0.5,0,-0.5,0,-1,0, 0.5,0,0.5,0,-1,0, -0.5,0,-0.5,0,-1,0, 0.5,0,0.5,0,-1,0, -0.5,0,0.5,0,-1,0
+    ]);
+    const floorV = new Float32Array([-60,0,-60, -60,0,60, 60,0,60, -60,0,-60, 60,0,60, 60,0,-60]);
+    bufCube = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, bufCube); gl.bufferData(gl.ARRAY_BUFFER, cubeV, gl.STATIC_DRAW);
+    bufFloor = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, bufFloor); gl.bufferData(gl.ARRAY_BUFFER, floorV, gl.STATIC_DRAW);
+
+    locF = {
+      aPos: gl.getAttribLocation(progFloor, 'aPos'), uVP: gl.getUniformLocation(progFloor, 'uVP'),
+      uBg: gl.getUniformLocation(progFloor, 'uBg'), uIn: gl.getUniformLocation(progFloor, 'uIn'),
+      uOut: gl.getUniformLocation(progFloor, 'uOut'), uGMaj: gl.getUniformLocation(progFloor, 'uGMaj'),
+      uGMin: gl.getUniformLocation(progFloor, 'uGMin'), uAisle: gl.getUniformLocation(progFloor, 'uAisle')
+    };
+    locS = {
+      aPos: gl.getAttribLocation(progSolid, 'aPos'), aNorm: gl.getAttribLocation(progSolid, 'aNorm'),
+      uVP: gl.getUniformLocation(progSolid, 'uVP'), uModel: gl.getUniformLocation(progSolid, 'uModel'),
+      uColor: gl.getUniformLocation(progSolid, 'uColor'), uEmissive: gl.getUniformLocation(progSolid, 'uEmissive'),
+      uAlpha: gl.getUniformLocation(progSolid, 'uAlpha'), uDesat: gl.getUniformLocation(progSolid, 'uDesat'),
+      uLight: gl.getUniformLocation(progSolid, 'uLight'), uEye: gl.getUniformLocation(progSolid, 'uEye'),
+      uAmb: gl.getUniformLocation(progSolid, 'uAmb'), uSpec: gl.getUniformLocation(progSolid, 'uSpec'),
+      uBg: gl.getUniformLocation(progSolid, 'uBg')
+    };
+  }
+
+  function box(tx, ty, tz, sx, sy, sz, col, em, a, desat) {
+    gl.uniformMatrix4fv(locS.uModel, false, M4.trs(tx, ty, tz, sx, sy, sz));
+    gl.uniform3fv(locS.uColor, col);
+    gl.uniform3fv(locS.uEmissive, em);
+    gl.uniform1f(locS.uAlpha, a);
+    gl.uniform1f(locS.uDesat, desat);
+    gl.drawArrays(gl.TRIANGLES, 0, 36);
+  }
+
+  // =========================================================================
+  // 7. 3D Rendering Loop (Clean, Quiet, Physically Tactile — Zero Floating Clutter)
+  // =========================================================================
+  function render3D(now) {
+    // Smooth day/night theme interpolation
+    const themeRate = prefersReduced() ? 1.0 : 0.16;
+    state.themeT += (state.themeTarget - state.themeT) * themeRate;
+    if (Math.abs(state.themeTarget - state.themeT) < 0.002) state.themeT = state.themeTarget;
+
+    // Advance camera tween or free-drag damping
+    if (camAnim) {
+      const u = clamp((now - camAnim.start) / Math.max(1, camAnim.dur), 0, 1);
+      const e = easeInOut(u);
+      cam.yaw   = lerp(camAnim.from.yaw,   camAnim.to.yaw,   e);
+      cam.pitch = lerp(camAnim.from.pitch, camAnim.to.pitch, e);
+      cam.dist  = lerp(camAnim.from.dist,  camAnim.to.dist,  e);
+      cam.tx    = lerp(camAnim.from.tx,    camAnim.to.tx,    e);
+      cam.tz    = lerp(camAnim.from.tz,    camAnim.to.tz,    e);
+      if (u >= 1) {
+        const done = camAnim.onDone;
+        camAnim = null;
+        Object.assign(goalCam, cam);
+        if (done) done();
+      }
+    } else {
+      const k = prefersReduced() ? 1.0 : 0.18;
+      cam.yaw   += (goalCam.yaw   - cam.yaw)   * k;
+      cam.pitch += (goalCam.pitch - cam.pitch) * k;
+      cam.dist  += (goalCam.dist  - cam.dist)  * k;
+      cam.tx    += (goalCam.tx    - cam.tx)    * k;
+      cam.tz    += (goalCam.tz    - cam.tz)    * k;
+    }
+
+    // Gently hide top-left zone summary when ascending near overhead zenith so Zone A row 1 is never obscured!
+    const zsEl = document.getElementById('zonesSummary');
+    if (zsEl) {
+      const showZs = (state.mode === '3d' || state.mode === 'to-3d') && cam.pitch < 1.18 && !state.inMacroFocus;
+      zsEl.style.opacity = showZs ? '' : '0';
+    }
+
+    if (!gl || state.mode === '2d-100' || state.mode === '2d-25') {
+      drawAddressOverlay();
+      return;
+    }
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const pw = Math.max(1, Math.round(state.stageW * dpr));
+    const ph = Math.max(1, Math.round(state.stageH * dpr));
+    if (glCanvas.width !== pw || glCanvas.height !== ph) {
+      glCanvas.width = pw; glCanvas.height = ph;
+      addrCanvas.width = pw; addrCanvas.height = ph;
+    }
+
+    const ex = cam.tx + cam.dist * Math.cos(cam.pitch) * Math.sin(cam.yaw);
+    const ey = cam.dist * Math.sin(cam.pitch);
+    const ez = cam.tz + cam.dist * Math.cos(cam.pitch) * Math.cos(cam.yaw);
+    lastEye = [ex, ey, ez];
+    const view = M4.viewFromRig(lastEye, cam.yaw, cam.pitch);
+    const proj = M4.perspective(FOV_RAD, state.stageW / state.stageH, 0.25, 160);
+    lastVP = M4.mul(proj, view);
+    lastInvVP = M4.invert(lastVP) || lastInvVP;
+
+    const P = curPal(state.themeT);
+    const zeroE = [0, 0, 0];
+    const sel = printers.find(x => x.id === state.selectedId);
+
+    gl.viewport(0, 0, pw, ph);
+    gl.clearColor(P.bg[0], P.bg[1], P.bg[2], 1.0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+    // 1. Infinite studio floor
+    gl.useProgram(progFloor);
+    gl.bindBuffer(gl.ARRAY_BUFFER, bufFloor);
+    gl.enableVertexAttribArray(locF.aPos);
+    gl.vertexAttribPointer(locF.aPos, 3, gl.FLOAT, false, 0, 0);
+    gl.uniformMatrix4fv(locF.uVP, false, lastVP);
+    gl.uniform3fv(locF.uBg, P.bg);
+    gl.uniform3fv(locF.uIn, P.floorIn);
+    gl.uniform3fv(locF.uOut, P.floorOut);
+    gl.uniform3fv(locF.uGMaj, P.gridMaj);
+    gl.uniform3fv(locF.uGMin, P.gridMin);
+    gl.uniform3fv(locF.uAisle, P.aisle);
+    gl.depthMask(false);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+    gl.depthMask(true);
+
+    // 2. Solid 3D scene
+    gl.useProgram(progSolid);
+    gl.bindBuffer(gl.ARRAY_BUFFER, bufCube);
+    gl.enableVertexAttribArray(locS.aPos);
+    gl.vertexAttribPointer(locS.aPos, 3, gl.FLOAT, false, 24, 0);
+    gl.enableVertexAttribArray(locS.aNorm);
+    gl.vertexAttribPointer(locS.aNorm, 3, gl.FLOAT, false, 24, 12);
+    gl.uniformMatrix4fv(locS.uVP, false, lastVP);
+    gl.uniform3fv(locS.uLight, [0.46, 0.84, 0.34]);
+    gl.uniform3fv(locS.uEye, lastEye);
+    gl.uniform1f(locS.uAmb, P.ambient);
+    gl.uniform1f(locS.uSpec, P.spec);
+    gl.uniform3fv(locS.uBg, P.bg);
+
+    // 4 Beveled Zone Plinths (exact shared world bounds matching 2D zone rects to 0.00px!)
+    for (const z of ZONES) {
+      const b = zoneWorldBounds(z);
+      const px = (b.minX + b.maxX) * 0.5, pz = (b.minZ + b.maxZ) * 0.5;
+      const pwZ = b.maxX - b.minX, pdZ = b.maxZ - b.minZ;
+      box(px, 0.0,   pz, pwZ,        0.025, pdZ,        P.plinthEdge, zeroE, 1.0, 0);
+      box(px, 0.025, pz, pwZ - 0.10, 0.022, pdZ - 0.10, P.plinth,     zeroE, 1.0, 0);
+    }
+
+    // Verifiable Address Ticks etched directly along workshop aisles (Codex Gem ①)
+    // Selected printer deepens ONLY its exact row tick & column tick in world space!
+    for (let zi = 0; zi < 4; zi++) {
+      const z = ZONES[zi];
+      const b = zoneWorldBounds(z);
+      const colSide = z.cz < 0 ? (b.minZ - 0.18) : (b.maxZ + 0.18);
+      const rowSide = z.cx < 0 ? (b.minX - 0.18) : (b.maxX + 0.18);
+      for (let i = 0; i < 5; i++) {
+        const isSelZone = sel && sel.zoneIndex === zi;
+        const colHit = isSelZone && sel.col === (i + 1);
+        const rowHit = isSelZone && sel.row === (i + 1);
+        const cx = z.cx + (i - 2) * CELL_X;
+        const cz = z.cz + (i - 2) * CELL_Z;
+        box(cx, 0.012, colSide, colHit ? 0.68 : 0.36, 0.016, colHit ? 0.08 : 0.045,
+            colHit ? P.accent : P.tickBase, colHit ? [P.accent[0]*0.32, P.accent[1]*0.32, P.accent[2]*0.32] : zeroE, 1.0, 0);
+        box(rowSide, 0.012, cz, rowHit ? 0.08 : 0.045, 0.016, rowHit ? 0.54 : 0.30,
+            rowHit ? P.accent : P.tickBase, rowHit ? [P.accent[0]*0.32, P.accent[1]*0.32, P.accent[2]*0.32] : zeroE, 1.0, 0);
+      }
+    }
+
+    // 4 Static Terracotta Floor Corner Brackets on Selected Printer (world-anchored, depth-occluded, ZERO spinning!)
+    if (sel) {
+      const rx = 0.72, rz = 0.59, arm = 0.27, t = 0.054, y = 0.054;
+      const em = [P.accent[0]*0.38, P.accent[1]*0.38, P.accent[2]*0.38];
+      const corners = [[-1,-1],[1,-1],[-1,1],[1,1]];
+      for (const [sx, sz] of corners) {
+        box(sel.x + sx * (rx - arm * 0.5), y, sel.z + sz * rz, arm, 0.016, t, P.accent, em, 1.0, 0);
+        box(sel.x + sx * rx, y, sel.z + sz * (rz - arm * 0.5), t, 0.016, arm, P.accent, em, 1.0, 0);
+      }
+    }
+
+    const tSec = now * 0.001;
+    const bodyA = state.bodyFade; // Softly recedes right before zenith cross-fade so footprints align seamlessly!
+    const nearMacro = cam.dist < 13.5;
+
+    // 100 Real Multi-Part 3D FDM Printers
+    for (const p of printers) {
+      const y0 = 0.048;
+      const desat = p.offline ? 0.94 : 0.0;
+      const isClose = nearMacro && sel && Math.abs(p.gx - sel.gx) <= 2 && Math.abs(p.gz - sel.gz) <= 2;
+
+      // Ground footprint & subtle contact shadow (footprints persist right up to 2D handoff!)
+      box(p.x + 0.03, y0 + 0.001, p.z + 0.03, 1.24, 0.004, 1.02, [0.02, 0.02, 0.02], zeroE, P.shadowA * bodyA, 0);
+      // Permanent machined base bench pad (centered on printer footprint)
+      box(p.x, y0 + 0.004, p.z, 1.18, 0.028, 0.96, P.chassis, zeroE, 0.92 + 0.08 * bodyA, desat);
+
+      if (bodyA > 0.02) {
+        // Main lower housing + dark heated build plate (true 1:1:1 hardware, zero distortion!)
+        box(p.x - 0.04, y0 + 0.032, p.z, 0.96, 0.17, 0.90, P.chassis, zeroE, bodyA, desat);
+        box(p.x - 0.04, y0 + 0.202, p.z + 0.02, 0.74, 0.04, 0.70, P.bed, zeroE, bodyA, desat);
+
+        // Twin aluminum gantry uprights + top crossbar
+        box(p.x - 0.44, y0 + 0.20, p.z - 0.15, 0.085, 0.76, 0.095, P.frame, zeroE, bodyA, desat);
+        box(p.x + 0.36, y0 + 0.20, p.z - 0.15, 0.085, 0.76, 0.095, P.frame, zeroE, bodyA, desat);
+        box(p.x - 0.04, y0 + 0.90, p.z - 0.15, 0.89,  0.085, 0.105, P.frame, zeroE, bodyA, desat);
+
+        // Side-mounted machined filament spool holder + wound spool core (thickness reflects remaining filament!)
+        const filScale = clamp(p.filament / 2000, 0.22, 1.0);
+        const spoolCol = p.filament < 500 ? P.paused : P.accent;
+        box(p.x + 0.47, y0 + 0.48, p.z - 0.15, 0.12, 0.045, 0.045, P.frame, zeroE, bodyA, desat);
+        box(p.x + 0.48, y0 + 0.36, p.z - 0.15, 0.03, 0.30, 0.30, P.bed, zeroE, bodyA, desat);
+        box(p.x + 0.56, y0 + 0.36, p.z - 0.15, 0.03, 0.30, 0.30, P.bed, zeroE, bodyA, desat);
+        const coreS = 0.12 + filScale * 0.14;
+        box(p.x + 0.52, y0 + 0.51 - coreS * 0.5, p.z - 0.15, 0.075, coreS, coreS, spoolCol, zeroE, bodyA, desat);
+
+        // Part status color & growing 3D printed model height (= progress)
+        let partCol = P.printing;
+        if (p.offline) partCol = P.offline;
+        else if (p.state === 'Idle') partCol = P.idle;
+        else if (p.state === 'Paused') partCol = P.paused;
+
+        if (p.progress > 1) {
+          const partH = 0.04 + (p.progress / 100) * 0.48;
+          box(p.x - 0.04, y0 + 0.242, p.z + 0.03, 0.46, partH, 0.44, partCol, zeroE, bodyA, desat);
+        }
+
+        // Extruder head & X-gantry bar (in macro focus, nearby printing machines sweep realistic rectangular layer paths; Idle/Fault hold frozen!)
+        let hx = 0, hz = -0.06;
+        const moving = (p.state === 'Printing' && !p.offline && p.faultMask === 0);
+        if (moving) {
+          const spd = state.speed === 10 ? 4.4 : 1.5;
+          if (isClose) {
+            // Realistic rectangular infill sweep path
+            const cyc = ((tSec * spd + p.phase) % 4 + 4) % 4;
+            if (cyc < 1)      { hx = lerp(-0.18,  0.18, cyc);       hz = -0.14; }
+            else if (cyc < 2) { hx =  0.18;                         hz = lerp(-0.14, 0.16, cyc - 1); }
+            else if (cyc < 3) { hx = lerp( 0.18, -0.18, cyc - 2);   hz =  0.16; }
+            else              { hx = -0.18;                         hz = lerp( 0.16, -0.14, cyc - 3); }
+          } else {
+            hx = Math.sin(tSec * (spd * 0.7) + p.phase) * 0.18;
+          }
+        }
+        const layerY = y0 + 0.29 + (p.layer / p.totalLayers) * 0.48;
+        box(p.x - 0.04, layerY + 0.045, p.z - 0.15, 0.72, 0.04, 0.045, P.frame, zeroE, bodyA, desat);
+        box(p.x - 0.04 + hx, layerY, p.z + hz, 0.16, 0.15, 0.16, P.head, zeroE, bodyA, desat);
+
+        // Industrial Andon Tower Cap on top-right of gantry crown (replaces cartoonish laser beams!)
+        // Machined dark collar + solid contoured status lens cap (NEVER desaturated when faulted!)
+        const capX = p.x + 0.24, capZ = p.z - 0.15;
+        box(capX, y0 + 0.985, capZ, 0.13, 0.04, 0.13, P.bed, zeroE, bodyA, 0);
+        let capCol = P.idle, capEm = zeroE, capH = 0.095, capDesat = desat;
+        if (p.faultMask !== 0) {
+          capCol = P.fault;
+          capEm = [P.fault[0]*0.55, P.fault[1]*0.12, P.fault[2]*0.12];
+          capH = 0.20; // Taller, unmistakable silhouette for faulted machines even from panorama!
+          capDesat = 0;
+        } else if (p.state === 'Printing' && !p.offline) {
+          capCol = P.printing;
+          capEm = [P.printing[0]*0.14, P.printing[1]*0.14, P.printing[2]*0.14];
+        } else if (p.state === 'Paused' && !p.offline) {
+          capCol = P.paused;
+        }
+        box(capX, y0 + 1.025, capZ, 0.11, capH, 0.11, capCol, capEm, bodyA, capDesat);
+
+        // Unacknowledged alarm quiet notch on opposite crown end (distinct from physical fault!)
+        if (p.unack > 0) {
+          const uCol = p.sev === 'critical' ? P.fault : (p.sev === 'warning' ? P.paused : [0.48, 0.66, 0.82]);
+          box(p.x - 0.34, y0 + 0.99, capZ, 0.08, 0.08, 0.08, uCol, [uCol[0]*0.3, uCol[1]*0.3, uCol[2]*0.3], bodyA, 0);
+        }
+      }
+    }
+
+    drawAddressOverlay();
+  }
+
+  // Minimal world-anchored floor zone lettering (painted flat onto floor perspective, ZERO floating pills!)
+  function drawAddressOverlay() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const pw = Math.max(1, Math.round(state.stageW * dpr));
+    const ph = Math.max(1, Math.round(state.stageH * dpr));
+    if (addrCanvas.width !== pw || addrCanvas.height !== ph) {
+      addrCanvas.width = pw; addrCanvas.height = ph;
+    }
+    addrCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    addrCtx.clearRect(0, 0, state.stageW, state.stageH);
+
+    const style = getComputedStyle(document.documentElement);
+    const ink3 = style.getPropertyValue('--ink-3').trim();
+    const accent = style.getPropertyValue('--accent').trim();
+    const sel = printers.find(x => x.id === state.selectedId);
+
+    if (state.mode === '2d-100') {
+      // Exact mirrored address ticks along outer margin of 2D 100-device plan (same world table!)
+      for (let zi = 0; zi < 4; zi++) {
+        const z = ZONES[zi];
+        const b = zoneWorldBounds(z);
+        const colZ = z.cz < 0 ? (b.minZ - 0.18) : (b.maxZ + 0.18);
+        const rowX = z.cx < 0 ? (b.minX - 0.18) : (b.maxX + 0.18);
+        for (let i = 0; i < 5; i++) {
+          const isSelZone = sel && sel.zoneIndex === zi;
+          const cHit = isSelZone && sel.col === (i + 1);
+          const rHit = isSelZone && sel.row === (i + 1);
+          const cp = worldTo2D(z.cx + (i - 2) * CELL_X, colZ);
+          const rp = worldTo2D(rowX, z.cz + (i - 2) * CELL_Z);
+          addrCtx.fillStyle = cHit ? accent : ink3;
+          addrCtx.globalAlpha = cHit ? 0.95 : 0.42;
+          addrCtx.fillRect(cp.x - (cHit ? 10 : 6), cp.y - 1, cHit ? 20 : 12, cHit ? 2.5 : 1.5);
+          addrCtx.fillStyle = rHit ? accent : ink3;
+          addrCtx.globalAlpha = rHit ? 0.95 : 0.42;
+          addrCtx.fillRect(rp.x - 1, rp.y - (rHit ? 9 : 5), rHit ? 2.5 : 1.5, rHit ? 18 : 10);
+        }
+      }
+      addrCtx.globalAlpha = 1;
+      return;
+    }
+
+    if (state.mode !== '3d' && state.mode !== 'to-2d' && state.mode !== 'to-3d') return;
+    // Ultra-quiet world-anchored zone labels (no box, no clamping drift — strictly anchored to floor!)
+    addrCtx.font = '600 12px "FDM Serif","Noto Serif SC",Georgia,serif';
+    addrCtx.fillStyle = ink3;
+    addrCtx.globalAlpha = 0.72 * state.bodyFade;
+    addrCtx.textAlign = 'center';
+    addrCtx.textBaseline = 'middle';
+    for (const z of ZONES) {
+      const b = zoneWorldBounds(z);
+      const lx = z.cx < 0 ? (b.minX - 0.78) : (b.maxX + 0.78);
+      const lz = z.cz;
+      const pt = M4.project(lastVP, lx, 0.04, lz, state.stageW, state.stageH);
+      if (pt && pt.x > 16 && pt.x < state.stageW - 16 && pt.y > 16 && pt.y < state.stageH - 16) {
+        addrCtx.fillText(z.label, pt.x, pt.y);
+      }
+    }
+    addrCtx.globalAlpha = 1;
+  }
+
+  // =========================================================================
+  // 8. 3D Pointer Interaction (Immediate Handover, Cursor Zoom, Ground Pan, 4px Click Deadzone)
+  // =========================================================================
+  let drag = null; // { mode: 'orbit'|'pan', downX, downY, prevX, prevY, moved, panG }
+
+  function groundAt(sx, sy) {
+    const rect = glCanvas.getBoundingClientRect();
+    const r = M4.ray(lastInvVP, sx - rect.left, sy - rect.top, rect.width, rect.height);
+    if (Math.abs(r.d[1]) < 0.04) return null; // Near-horizontal fallback
+    const t = -r.o[1] / r.d[1];
+    if (t < 0 || t > 180) return null;
+    return [r.o[0] + r.d[0] * t, r.o[2] + r.d[2] * t];
+  }
+
+  function pick3D(sx, sy) {
+    const rect = glCanvas.getBoundingClientRect();
+    const r = M4.ray(lastInvVP, sx - rect.left, sy - rect.top, rect.width, rect.height);
+    let best = null, bestT = Infinity;
+    for (const p of printers) {
+      let tmin = -Infinity, tmax = Infinity;
+      const boxes = [
+        [r.o[0], r.d[0], p.x - 0.62, p.x + 0.62],
+        [r.o[1], r.d[1], 0.0, 1.24],
+        [r.o[2], r.d[2], p.z - 0.52, p.z + 0.52]
+      ];
+      let hit = true;
+      for (const [o, d, lo, hi] of boxes) {
+        if (Math.abs(d) < 1e-6) { if (o < lo || o > hi) { hit = false; break; } }
+        else {
+          let t1 = (lo - o) / d, t2 = (hi - o) / d;
+          if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+          tmin = Math.max(tmin, t1); tmax = Math.min(tmax, t2);
+          if (tmin > tmax) { hit = false; break; }
+        }
+      }
+      if (hit && tmax > 0 && tmin < bestT) { bestT = tmin; best = p; }
+    }
+    return best;
+  }
+
+  glCanvas.addEventListener('contextmenu', e => e.preventDefault());
+  glCanvas.addEventListener('pointerdown', e => {
+    if (state.mode !== '3d' && state.mode !== 'to-3d') return;
+    // Immediately take over current interpolated pose & clear residual motion!
+    if (state.mode === 'to-3d') {
+      state.transToken++;
+      setStageMode('3d');
+      state.bodyFade = 1.0;
+    }
+    cancelCamAnim();
+    glCanvas.setPointerCapture(e.pointerId);
+    const pan = (e.button === 1 || e.button === 2 || (e.button === 0 && e.shiftKey));
+    drag = {
+      mode: pan ? 'pan' : 'orbit',
+      downX: e.clientX, downY: e.clientY, prevX: e.clientX, prevY: e.clientY,
+      moved: false, panG: pan ? groundAt(e.clientX, e.clientY) : null
+    };
+    glCanvas.classList.add(pan ? 'is-panning' : 'is-dragging');
+  });
+
+  glCanvas.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const dx = e.clientX - drag.prevX, dy = e.clientY - drag.prevY;
+    if (Math.hypot(e.clientX - drag.downX, e.clientY - drag.downY) > 4) {
+      drag.moved = true;
+      state.inMacroFocus = false;
+      updateFocusBtn();
+    }
+    drag.prevX = e.clientX; drag.prevY = e.clientY;
+    if (drag.mode === 'orbit') {
+      goalCam.yaw -= dx * 0.0064;
+      goalCam.pitch += dy * 0.0056;
+      clampFreeGoal();
+    } else {
+      const nowG = groundAt(e.clientX, e.clientY);
+      if (nowG && drag.panG) {
+        goalCam.tx += (drag.panG[0] - nowG[0]) * 0.88;
+        goalCam.tz += (drag.panG[1] - nowG[1]) * 0.88;
+      } else {
+        const s = goalCam.dist * 0.0014;
+        const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
+        goalCam.tx -= (dx * cy + dy * sy) * s;
+        goalCam.tz -= (-dx * sy + dy * cy) * s;
+      }
+      clampFreeGoal();
+    }
+  });
+
+  glCanvas.addEventListener('pointerup', e => {
+    if (!drag) return;
+    const d = drag; drag = null;
+    glCanvas.classList.remove('is-dragging', 'is-panning');
+    if (!d.moved && d.mode === 'orbit' && e.button === 0) {
+      const p = pick3D(e.clientX, e.clientY);
+      if (p) selectPrinter(p.id, false);
+    }
+  });
+
+  glCanvas.addEventListener('dblclick', e => {
+    if (state.mode !== '3d') return;
+    const p = pick3D(e.clientX, e.clientY);
+    if (p) {
+      selectPrinter(p.id, false);
+      toggleMacroFocus(true);
+    } else {
+      state.inMacroFocus = false;
+      updateFocusBtn();
+      animateCam(getPanoPose(), 460);
+    }
+  });
+
+  glCanvas.addEventListener('wheel', e => {
+    if (state.mode !== '3d' && state.mode !== 'to-3d') return;
+    e.preventDefault();
+    if (state.mode === 'to-3d') { state.transToken++; setStageMode('3d'); state.bodyFade = 1.0; }
+    cancelCamAnim();
+    state.inMacroFocus = false;
+    updateFocusBtn();
+    const before = groundAt(e.clientX, e.clientY);
+    const oldD = goalCam.dist;
+    const newD = clamp(oldD * Math.exp(e.deltaY * 0.0011), 4.8, Math.max(46.0, state.dTop * 1.45));
+    if (before && newD !== oldD) {
+      const ratio = 1 - newD / oldD;
+      goalCam.tx += (before[0] - goalCam.tx) * ratio * 0.72;
+      goalCam.tz += (before[1] - goalCam.tz) * ratio * 0.72;
+    }
+    goalCam.dist = newD;
+    clampFreeGoal();
+  }, { passive: false });
+
+  // =========================================================================
+  // 9. Symmetric 3D ↔ 2D Choreography & 100 ⇄ 25 Outer-Frame Spatial Morph
+  // =========================================================================
+  const stageEl = document.getElementById('stage');
+  const planEl = document.getElementById('planLayer');
+
+  function setStageMode(m) {
+    state.mode = m;
+    stageEl.dataset.mode = m;
+    const on3d = (m === '3d' || m === 'to-3d');
+    document.querySelectorAll('#modeSeg button').forEach(b => {
+      b.classList.toggle('is-on', (b.dataset.mode === '3d') === on3d);
+    });
+  }
+
+  function enterZenith3D() {
+    // Clicking「3D 车间」while already in 3D: smoothly ascends & aligns to straight overhead, STOPS there!
+    state.transToken++;
+    state.inMacroFocus = false;
+    updateFocusBtn();
+    state.bodyFade = 1.0;
+    glCanvas.classList.remove('is-faded');
+    planEl.classList.remove('is-visible');
+    setStageMode('3d');
+    animateCam(getZenithPose(), 480);
+  }
+
+  function transition3DTo2D() {
+    if (!gl) {
+      setStageMode('2d-100');
+      planEl.classList.add('is-visible');
+      layout2DZones();
+      return;
+    }
+    const token = ++state.transToken;
+    state.inMacroFocus = false;
+    updateFocusBtn();
+    setStageMode('to-2d');
+    layout2DZones();
+
+    // Step 1: Smoothly align from arbitrary 3D angle to exact pixel-registered zenith
+    const nearZenith = Math.abs(cam.pitch - Math.PI / 2) < 0.04 && Math.abs(cam.yaw) < 0.04 && Math.abs(cam.dist - state.dTop) < 0.8;
+    const flyMs = nearZenith ? 100 : 480;
+    animateCam(getZenithPose(), flyMs, () => {
+      if (state.transToken !== token) return;
+      // Step 2: Softly fade 3D bodies while footprints align 1:1 with 2D grid, then cross-fade!
+      const fadeStart = performance.now();
+      const fadeDur = prefersReduced() ? 1 : 160;
+      function stepFade(now) {
+        if (state.transToken !== token) return;
+        const u = clamp((now - fadeStart) / fadeDur, 0, 1);
+        state.bodyFade = 1 - easeOut(u);
+        if (u > 0.35) planEl.classList.add('is-visible');
+        if (u < 1) {
+          requestAnimationFrame(stepFade);
+        } else {
+          glCanvas.classList.add('is-faded');
+          setStageMode('2d-100');
+          updateSelectionFrame(false);
+        }
+      }
+      requestAnimationFrame(stepFade);
+    });
+  }
+
+  function transition2DTo3D() {
+    if (!gl) return;
+    const token = ++state.transToken;
+    // If currently in 25-device single-zone, first return to 100-device global coordinates cleanly!
+    if (state.mode === '2d-25' && state.expandedZone) {
+      collapseZoneTo100(() => {
+        if (state.transToken === token) run2DTo3DDrop(token);
+      });
+    } else {
+      run2DTo3DDrop(token);
+    }
+  }
+
+  function run2DTo3DDrop(token) {
+    setStageMode('to-3d');
+    // Snap camera silently to exact zenith behind the 2D plan before revealing!
+    const zPose = getZenithPose();
+    Object.assign(cam, zPose);
+    Object.assign(goalCam, zPose);
+    camAnim = null;
+    state.bodyFade = 0.25;
+    glCanvas.classList.remove('is-faded');
+    planEl.classList.remove('is-visible');
+
+    // Step 1: 2D fades out cleanly revealing aligned zenith 3D & raising printer bodies
+    const revealStart = performance.now();
+    const revealDur = prefersReduced() ? 1 : 160;
+    function stepReveal(now) {
+      if (state.transToken !== token) return;
+      const u = clamp((now - revealStart) / revealDur, 0, 1);
+      state.bodyFade = lerp(0.25, 1.0, easeOut(u));
+      if (u < 1) {
+        requestAnimationFrame(stepReveal);
+      } else {
+        // Step 2: Gracefully rotate and descend to classic ~40° stereoscopic panorama!
+        animateCam(getPanoPose(), 480, () => {
+          if (state.transToken !== token) return;
+          setStageMode('3d');
+        });
+      }
+    }
+    requestAnimationFrame(stepReveal);
+  }
+
+  // Build 2D Plan DOM once & update dynamically
+  const zoneSlots = {};
+  const tileEls = new Map();
+  let selFrameEl = null;
+
+  function build2DPlanDOM() {
+    planEl.innerHTML = '';
+    for (const z of ZONES) {
+      const slot = document.createElement('section');
+      slot.className = 'zone-slot';
+      slot.dataset.zone = z.key;
+
+      const frame = document.createElement('div');
+      frame.className = 'zone-frame';
+
+      const head = document.createElement('div');
+      head.className = 'zone-head';
+      head.innerHTML = `
+        <div class="zone-head-left" data-zhead="${z.key}"></div>
+        <span class="zone-head-hint">单击区框展开 25 台</span>
+        <div class="zone-tabs">
+          ${ZONES.map(t => `<button data-ztab="${t.key}" class="${t.key === z.key ? 'is-on' : ''}">${t.label}</button>`).join('')}
+        </div>
+      `;
+
+      const grid = document.createElement('div');
+      grid.className = 'zone-grid';
+
+      const zi = ZONES.indexOf(z);
+      for (let i = 0; i < 25; i++) {
+        const p = printers[zi * 25 + i];
+        const tile = document.createElement('button');
+        tile.type = 'button';
+        tile.className = 'tile';
+        tile.dataset.pid = String(p.id);
+        tile.innerHTML = `
+          <div class="tile-base">
+            <div class="tile-fill"></div>
+            <div class="tile-hatch"></div>
+            <div class="tile-top">
+              <span class="tile-id">${p.code}</span>
+              <span class="tile-temp"></span>
+            </div>
+            <div class="tile-bot"><span class="tile-state"></span></div>
+            <div class="tile-extra"></div>
+          </div>
+          <div class="tile-flag" aria-hidden="true"></div>
+          <div class="tile-badge" aria-hidden="true"></div>
+        `;
+        tile.addEventListener('click', e => {
+          e.stopPropagation();
+          selectPrinter(p.id, true);
+        });
+        grid.appendChild(tile);
+        tileEls.set(p.id, tile);
+      }
+
+      // Dedicated Outer Frame Hit-Band: ONLY triggers when pointer is on frame/padding/header
+      // NEVER triggers on inner tiles or inner grid gaps!
+      const isOuterFrameHit = (e) => {
+        if (state.mode !== '2d-100') return false;
+        if (e.target.closest('.tile')) return false;
+        // Exclude gaps strictly inside the inner 5x5 tile grid rect!
+        const gr = grid.getBoundingClientRect();
+        const inGrid = e.clientX >= gr.left && e.clientX <= gr.right && e.clientY >= gr.top && e.clientY <= gr.bottom;
+        return !inGrid;
+      };
+
+      let frameDown = null;
+      frame.addEventListener('pointermove', e => {
+        frame.classList.toggle('is-frame-hover', isOuterFrameHit(e));
+      });
+      frame.addEventListener('pointerleave', () => {
+        frame.classList.remove('is-frame-hover');
+      });
+      frame.addEventListener('pointerdown', e => {
+        if (e.button === 0 && isOuterFrameHit(e)) {
+          frameDown = { x: e.clientX, y: e.clientY };
+        } else {
+          frameDown = null;
+        }
+      });
+      frame.addEventListener('pointerup', e => {
+        if (!frameDown) return;
+        const ok = Math.hypot(e.clientX - frameDown.x, e.clientY - frameDown.y) < 4 && isOuterFrameHit(e);
+        frameDown = null;
+        if (ok) {
+          frame.classList.remove('is-frame-hover');
+          expandZoneTo25(z.key);
+        }
+      });
+
+      // Zone switcher tabs inside 25-device mode
+      head.querySelectorAll('[data-ztab]').forEach(btn => {
+        btn.addEventListener('click', e => {
+          e.stopPropagation();
+          if (state.mode === '2d-25' && btn.dataset.ztab !== state.expandedZone) {
+            switchExpandedZone(btn.dataset.ztab);
+          }
+        });
+      });
+
+      frame.appendChild(head);
+      frame.appendChild(grid);
+      slot.appendChild(frame);
+      planEl.appendChild(slot);
+      zoneSlots[z.key] = slot;
+    }
+
+    selFrameEl = document.createElement('div');
+    selFrameEl.className = 'sel-frame';
+    planEl.appendChild(selFrameEl);
+  }
+
+  function zoneRect100(z) {
+    const b = zoneWorldBounds(z);
+    const tl = worldTo2D(b.minX, b.minZ);
+    const br = worldTo2D(b.maxX, b.maxZ);
+    return { left: tl.x, top: tl.y, width: br.x - tl.x, height: br.y - tl.y };
+  }
+
+  function zoneRect25() {
+    const padX = Math.max(24, Math.min(34, state.stageW * 0.025));
+    const padTop = 22, padBot = 24;
+    const availW = state.stageW - padX * 2;
+    const availH = state.stageH - padTop - padBot;
+    const w = Math.min(availW, availH * 1.52);
+    const h = availH;
+    return { left: (state.stageW - w) * 0.5, top: padTop, width: w, height: h };
+  }
+
+  function applyRect(el, r) {
+    el.style.left = r.left.toFixed(1) + 'px';
+    el.style.top = r.top.toFixed(1) + 'px';
+    el.style.width = r.width.toFixed(1) + 'px';
+    el.style.height = r.height.toFixed(1) + 'px';
+  }
+
+  function layout2DZones() {
+    // Exact half-gap compensation (+3.5px for 7px grid gap) registers ALL 100 2D tile centers
+    // to ALL 100 3D zenith floor centers to 0.00 CSS px!
+    const halfGap = 3.5;
+    const padX = Math.max(8, ZONE_MX * state.pxPerUnit - 4 + halfGap);
+    const padT = Math.max(26, ZONE_MT * state.pxPerUnit - 4 + halfGap);
+    const padB = Math.max(8, ZONE_MB * state.pxPerUnit - 4 + halfGap);
+    planEl.style.setProperty('--zpad-x', padX.toFixed(2) + 'px');
+    planEl.style.setProperty('--zpad-t', padT.toFixed(2) + 'px');
+    planEl.style.setProperty('--zpad-b', padB.toFixed(2) + 'px');
+    for (const z of ZONES) {
+      const slot = zoneSlots[z.key];
+      if (!slot) continue;
+      if (state.mode === '2d-25' && state.expandedZone === z.key) {
+        applyRect(slot, zoneRect25());
+      } else {
+        applyRect(slot, zoneRect100(z));
+      }
+    }
+    updateSelectionFrame(false);
+  }
+
+  // Spatial-anchor FLIP expansion: real zone outer rect -> full stage target rect, others fade in place!
+  function expandZoneTo25(zoneKey) {
+    if (state.mode !== '2d-100') return;
+    const z = ZONES.find(x => x.key === zoneKey);
+    const slot = zoneSlots[zoneKey];
+    if (!z || !slot) return;
+
+    const fromR = zoneRect100(z);
+    const toR = zoneRect25();
+    state.expandedZone = zoneKey;
+    setStageMode('2d-25');
+
+    for (const oz of ZONES) {
+      const s = zoneSlots[oz.key];
+      s.classList.toggle('is-dimmed', oz.key !== zoneKey);
+      s.classList.toggle('is-expanded', oz.key === zoneKey);
+      s.classList.remove('details-in');
+    }
+
+    // Apply target layout immediately, then FLIP-invert back to exact source rect!
+    applyRect(slot, toR);
+    selFrameEl.style.opacity = '0';
+
+    const dur = prefersReduced() ? 1 : 360;
+    const dx = fromR.left - toR.left;
+    const dy = fromR.top - toR.top;
+    const sx = fromR.width / toR.width;
+    const sy = fromR.height / toR.height;
+
+    slot.style.transition = 'none';
+    slot.style.transformOrigin = '0 0';
+    slot.style.transform = `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`;
+    slot.getBoundingClientRect(); // commit initial frame
+
+    slot.style.transition = `transform ${dur}ms cubic-bezier(.2,.7,.1,1)`;
+    slot.style.transform = 'translate(0, 0) scale(1, 1)';
+
+    clearTimeout(state.transTimer);
+    state.transTimer = setTimeout(() => {
+      slot.style.transition = '';
+      slot.style.transform = '';
+      slot.classList.add('details-in');
+      updateSelectionFrame(false);
+      renderInspector(); // Update quiet note if selected printer is in another zone
+    }, dur);
+  }
+
+  function collapseZoneTo100(onDone) {
+    if (state.mode !== '2d-25' || !state.expandedZone) {
+      if (onDone) onDone();
+      return;
+    }
+    const zoneKey = state.expandedZone;
+    const z = ZONES.find(x => x.key === zoneKey);
+    const slot = zoneSlots[zoneKey];
+    const fromR = zoneRect25();
+    const toR = zoneRect100(z);
+
+    // Step 1: Retract extra tile details swiftly before shrinking
+    slot.classList.remove('details-in');
+    selFrameEl.style.opacity = '0';
+
+    const dur = prefersReduced() ? 1 : 330;
+    const dx = toR.left - fromR.left;
+    const dy = toR.top - fromR.top;
+    const sx = toR.width / fromR.width;
+    const sy = toR.height / fromR.height;
+
+    slot.style.transformOrigin = '0 0';
+    slot.style.transition = `transform ${dur}ms cubic-bezier(.2,.7,.1,1)`;
+    slot.style.transform = `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`;
+
+    for (const oz of ZONES) {
+      if (oz.key !== zoneKey) zoneSlots[oz.key].classList.remove('is-dimmed');
+    }
+
+    clearTimeout(state.transTimer);
+    state.transTimer = setTimeout(() => {
+      slot.style.transition = '';
+      slot.style.transform = '';
+      slot.classList.remove('is-expanded');
+      applyRect(slot, toR);
+      state.expandedZone = null;
+      setStageMode('2d-100');
+      updateSelectionFrame(false);
+      renderInspector();
+      if (onDone) onDone();
+    }, dur);
+  }
+
+  function switchExpandedZone(nextKey) {
+    const prevKey = state.expandedZone;
+    if (!prevKey || prevKey === nextKey) return;
+    const prevSlot = zoneSlots[prevKey];
+    const nextSlot = zoneSlots[nextKey];
+    prevSlot.classList.remove('is-expanded', 'details-in');
+    prevSlot.classList.add('is-dimmed');
+    applyRect(prevSlot, zoneRect100(ZONES.find(x => x.key === prevKey)));
+
+    state.expandedZone = nextKey;
+    nextSlot.classList.remove('is-dimmed');
+    nextSlot.classList.add('is-expanded');
+    applyRect(nextSlot, zoneRect25());
+    requestAnimationFrame(() => nextSlot.classList.add('details-in'));
+    updateSelectionFrame(false);
+    renderInspector();
+  }
+
+  let prevSelectedIdForSlide = 37;
+  function updateSelectionFrame(allowAdjacentSlide) {
+    if (!selFrameEl) return;
+    if (state.mode !== '2d-100' && state.mode !== '2d-25') {
+      selFrameEl.style.opacity = '0';
+      return;
+    }
+    const sel = printers.find(x => x.id === state.selectedId);
+    if (!sel || (state.mode === '2d-25' && sel.zone !== state.expandedZone)) {
+      selFrameEl.style.opacity = '0';
+      return;
+    }
+    const el = tileEls.get(sel.id);
+    if (!el) return;
+    const pr = planEl.getBoundingClientRect();
+    const tr = el.getBoundingClientRect();
+
+    const prev = printers.find(x => x.id === prevSelectedIdForSlide);
+    const adjacent = allowAdjacentSlide && prev && prev.zone === sel.zone &&
+      (Math.abs(prev.row - sel.row) + Math.abs(prev.col - sel.col) === 1);
+
+    selFrameEl.classList.toggle('is-sliding', !!adjacent && !prefersReduced());
+    selFrameEl.style.left = (tr.left - pr.left - 2) + 'px';
+    selFrameEl.style.top = (tr.top - pr.top - 2) + 'px';
+    selFrameEl.style.width = (tr.width + 4) + 'px';
+    selFrameEl.style.height = (tr.height + 4) + 'px';
+    selFrameEl.style.opacity = '1';
+  }
+
+  function update2DTiles() {
+    for (const z of ZONES) {
+      const zi = ZONES.indexOf(z);
+      const list = printers.slice(zi * 25, zi * 25 + 25);
+      const pr = list.filter(p => !p.offline && p.state === 'Printing').length;
+      const fl = list.filter(p => p.faultMask !== 0).length;
+      const off = list.filter(p => p.offline).length;
+      const headEl = planEl.querySelector(`[data-zhead="${z.key}"]`);
+      if (headEl) {
+        headEl.innerHTML = `
+          <b>${z.label}</b>
+          <span>打印 <em>${pr}/25</em></span>
+          <span class="${fl ? 'is-fault' : ''}">故障 <em>${fl}</em></span>
+          <span>离线 <em>${off}</em></span>
+        `;
+      }
+    }
+
+    for (const p of printers) {
+      const tile = tileEls.get(p.id);
+      if (!tile) continue;
+      tile.className = 'tile'
+        + (p.state === 'Printing' ? ' st-printing' : '')
+        + (p.state === 'Paused' ? ' st-paused' : '')
+        + (p.offline ? ' is-off' : '')
+        + (p.stale ? ' is-stale' : '')
+        + (p.faultMask ? ' has-fault' : '')
+        + (p.unack ? ` has-badge sev-${p.sev}` : '');
+
+      const fill = tile.querySelector('.tile-fill');
+      fill.style.height = (p.state === 'Printing' || p.state === 'Paused') ? `${Math.round(p.progress)}%` : '0%';
+      tile.querySelector('.tile-temp').textContent = `${Math.round(p.hotend)}°`;
+
+      let lbl = STATE_TEXT[p.state];
+      if (p.faultMask) lbl = FAULT_TEXT[p.faultMask];
+      else if (p.offline) lbl = `离线 ${p.staleSec}s`;
+      else if (p.stale) lbl = `过期 ${p.staleSec}s`;
+      else if (p.state === 'Printing') lbl = `${Math.round(p.progress)}%`;
+      tile.querySelector('.tile-state').textContent = lbl;
+
+      const badge = tile.querySelector('.tile-badge');
+      badge.textContent = p.unack ? String(p.unack) : '';
+
+      // 25-device mode reveals ONLY 2 high-value decision numbers: remaining time + filament!
+      const rem = p.jobId
+        ? `${String(Math.floor(p.remainSec / 60)).padStart(2, '0')}m`
+        : '—';
+      const lowCls = p.filament < 500 ? 'is-low' : '';
+      tile.querySelector('.tile-extra').innerHTML =
+        `<div><span>余时</span>${rem}</div><div class="${lowCls}"><span>余料</span>${Math.round(p.filament)}g</div>`;
+    }
+  }
+
+  // =========================================================================
+  // 10. Macro Focus (F) & Same-Angle Neighbor Comparison (Codex Gem ②)
+  // =========================================================================
+  function updateFocusBtn() {
+    document.getElementById('btnFocus').classList.toggle('is-on', state.inMacroFocus);
+  }
+
+  function toggleMacroFocus(forceOn) {
+    if (state.mode !== '3d') return;
+    const p = printers.find(x => x.id === state.selectedId);
+    if (!p) return;
+    if (!forceOn && state.inMacroFocus && state.savedBeforeFocus) {
+      state.inMacroFocus = false;
+      updateFocusBtn();
+      animateCam(state.savedBeforeFocus, 420);
+      state.savedBeforeFocus = null;
+      return;
+    }
+    if (!state.inMacroFocus) {
+      state.savedBeforeFocus = { ...cam };
+    }
+    state.inMacroFocus = true;
+    updateFocusBtn();
+    animateCam({ yaw: 0.54, pitch: 0.44, dist: 5.8, tx: p.x, tz: p.z }, 420);
+  }
+
+  // =========================================================================
+  // 11. Right Calm Inspector + Split Adaptive Sparklines + Dual Cursor + Event Ticks
+  // =========================================================================
+  function updateAxisHysteresis(p) {
+    const validH = p.hHist.filter(v => v !== null);
+    const validB = p.bHist.filter(v => v !== null);
+    const curHMin = Math.min(...validH), curHMax = Math.max(...validH);
+    const curBMin = Math.min(...validB), curBMax = Math.max(...validB);
+
+    // Show threshold line + soft red zone ONLY when near limit, with hysteresis to prevent jitter!
+    const nearLimit = curHMax >= p.hotendLimit - 14;
+    const farFromLimit = curHMax < p.hotendLimit - 24;
+    if (nearLimit) p.showLim = true;
+    else if (farFromLimit) p.showLim = false;
+
+    const targetHMin = Math.floor(curHMin - 2);
+    const targetHMax = Math.ceil(Math.max(curHMax + 2, p.showLim ? p.hotendLimit + 6 : curHMax + 2));
+    if (p.hMin === null) { p.hMin = targetHMin; p.hMax = targetHMax; }
+    else {
+      // Fast expand, slow contract
+      p.hMin = targetHMin < p.hMin ? targetHMin : lerp(p.hMin, targetHMin, 0.14);
+      p.hMax = targetHMax > p.hMax ? targetHMax : lerp(p.hMax, targetHMax, 0.14);
+    }
+
+    const targetBMin = Math.floor(curBMin - 1.5);
+    const targetBMax = Math.ceil(curBMax + 1.5);
+    if (p.bMin === null) { p.bMin = targetBMin; p.bMax = targetBMax; }
+    else {
+      p.bMin = targetBMin < p.bMin ? targetBMin : lerp(p.bMin, targetBMin, 0.14);
+      p.bMax = targetBMax > p.bMax ? targetBMax : lerp(p.bMax, targetBMax, 0.14);
+    }
+  }
+
+  function buildSparkSVG(kind, arr, yMin, yMax, limit, showLimit, probeIdx, isStale) {
+    const W = 330, H = 50, padL = 2, padR = 32, padT = 7, padB = 7;
+    const gw = W - padL - padR, gh = H - padT - padB;
+    const span = Math.max(4, yMax - yMin);
+    const xOf = i => padL + (i / (arr.length - 1)) * gw;
+    const yOf = v => padT + (1 - (v - yMin) / span) * gh;
+
+    const mid = Math.round((yMin + yMax) / 2);
+    let svg = `<line class="ch-grid" x1="${padL}" y1="${yOf(mid).toFixed(1)}" x2="${padL + gw}" y2="${yOf(mid).toFixed(1)}"/>`;
+    svg += `<text class="ch-ax" x="${W}" y="${(yOf(mid) + 3).toFixed(1)}">${mid}</text>`;
+
+    if (showLimit && limit >= yMin && limit <= yMax) {
+      const ly = yOf(limit);
+      svg += `<rect class="ch-zone" x="${padL}" y="${padT}" width="${gw}" height="${Math.max(0, ly - padT).toFixed(1)}"/>`;
+      svg += `<line class="ch-limit" x1="${padL}" y1="${ly.toFixed(1)}" x2="${padL + gw}" y2="${ly.toFixed(1)}"/>`;
+    }
+
+    // Break polyline cleanly across missing/null samples — NEVER interpolate across gaps!
+    let normalPaths = [], overPaths = [];
+    let curN = [], curO = [];
+    const flushN = () => { if (curN.length > 1) normalPaths.push('M' + curN.join('L')); curN = []; };
+    const flushO = () => { if (curO.length > 1) overPaths.push('M' + curO.join('L')); curO = []; };
+
+    for (let i = 0; i < arr.length; i++) {
+      const v = arr[i];
+      if (v === null) { flushN(); flushO(); continue; }
+      const pt = `${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`;
+      curN.push(pt);
+      if (limit !== null && v >= limit) curO.push(pt);
+      else flushO();
+    }
+    flushN(); flushO();
+
+    const baseCls = kind === 'hot' ? 'ch-hot' : 'ch-bed';
+    for (const d of normalPaths) svg += `<path class="${baseCls}" d="${d}"/>`;
+    for (const d of overPaths)   svg += `<path class="ch-over" d="${d}"/>`;
+
+    // Live latest dot always advances!
+    for (let i = arr.length - 1; i >= 0; i--) {
+      if (arr[i] !== null) {
+        const over = limit !== null && arr[i] >= limit;
+        svg += `<circle class="ch-dot ${over ? 'is-over' : ''}" cx="${xOf(i).toFixed(1)}" cy="${yOf(arr[i]).toFixed(1)}" r="2.8"/>`;
+        break;
+      }
+    }
+
+    // Synchronized oscilloscope probe cursor
+    if (probeIdx >= 0 && probeIdx < arr.length) {
+      const cx = xOf(probeIdx);
+      svg += `<line class="ch-cursor" x1="${cx.toFixed(1)}" y1="${padT - 2}" x2="${cx.toFixed(1)}" y2="${H - padB + 2}"/>`;
+      if (arr[probeIdx] !== null) {
+        svg += `<circle class="ch-cursor-dot" cx="${cx.toFixed(1)}" cy="${yOf(arr[probeIdx]).toFixed(1)}" r="3.2"/>`;
+      }
+    }
+    return `<svg class="spark-svg ${isStale ? 'is-stale' : ''}" data-spark="${kind}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${svg}</svg>`;
+  }
+
+  function fmtClock(sec) {
+    const s = Math.max(0, Math.floor(sec));
+    return `${String(Math.floor(s/3600)).padStart(2,'0')}:${String(Math.floor((s%3600)/60)).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;
+  }
+
+  function renderZonesSummary() {
+    const rows = ZONES.map((z, zi) => {
+      const list = printers.slice(zi * 25, zi * 25 + 25);
+      const pr = list.filter(p => !p.offline && p.state === 'Printing').length;
+      const fl = list.filter(p => p.faultMask !== 0).length;
+      const off = list.filter(p => p.offline).length;
+      const low = list.filter(p => p.filament < 500).length;
+      return `
+        <div class="zs-row">
+          <b>${z.label}</b>
+          <span>打印 <em>${pr}/25</em></span>
+          <span class="${fl ? 'is-fault' : ''}">故障 <em>${fl}</em></span>
+          <span class="${off ? 'is-off' : ''}">离线 <em>${off}</em></span>
+          <span class="${low ? 'is-warn' : ''}">待补 <em>${low}</em></span>
+        </div>`;
+    }).join('');
+    document.getElementById('zonesSummary').innerHTML = `<div class="zs-title">区域聚合</div>${rows}`;
+  }
+
+  function renderInspector() {
+    const p = printers.find(x => x.id === state.selectedId) || printers[0];
+    updateAxisHysteresis(p);
+
+    const probing = state.probeIdx >= 0 && state.probeIdx < p.hHist.length;
+    const hVal = probing ? p.hHist[state.probeIdx] : p.hotend;
+    const bVal = probing ? p.bHist[state.probeIdx] : p.bed;
+    const probeTime = probing ? `历史回读 · 工艺 T+${fmtClock(p.tHist[state.probeIdx])}` : '';
+
+    const validH = p.hHist.filter(v => v !== null);
+    const validB = p.bHist.filter(v => v !== null);
+    const hRange = validH.length ? `${Math.min(...validH).toFixed(1)}–${Math.max(...validH).toFixed(1)} ℃` : '缺测';
+    const bRange = validB.length ? `${Math.min(...validB).toFixed(1)}–${Math.max(...validB).toFixed(1)} ℃` : '缺测';
+
+    const otherZoneNote = (state.mode === '2d-25' && state.expandedZone && state.expandedZone !== p.zone)
+      ? `<span class="other-zone-note">位于 ${p.zone} 区</span>` : '';
+
+    const ghost = (p.offline || p.stale) ? 'is-ghost' : '';
+    const hHot = (hVal !== null && hVal >= p.hotendLimit) ? 'is-hot' : '';
+    const fmtTemp = v => v === null ? `<span class="na" title="采样缺测">—</span>` : `${v.toFixed(1)}<small>℃</small>`;
+
+    const tMin = p.tHist[0], tMax = p.tHist[p.tHist.length - 1];
+    const tSpan = Math.max(1, tMax - tMin);
+    const evTicksHtml = p.events.map((ev, idx) => {
+      const pct = clamp(((ev.procSec - tMin) / tSpan) * 89 + 1, 2, 90);
+      const tag = ev.kind === 'raise' ? '发' : (ev.kind === 'ack' ? '确' : '复');
+      return `<button type="button" class="ev-tick ev-${ev.kind} ${state.activeEventIdx === idx ? 'is-active' : ''}" data-ev="${idx}" style="left:${pct.toFixed(1)}%" title="${ev.label}"><i></i><span>${tag}</span></button>`;
+    }).join('');
+
+    const activeEvText = (state.activeEventIdx >= 0 && p.events[state.activeEventIdx])
+      ? p.events[state.activeEventIdx].label
+      : (probing ? `工艺 T+${fmtClock(p.tHist[state.probeIdx])} · 喷头 ${hVal === null ? '缺测' : hVal.toFixed(1)+' ℃'} · 热床 ${bVal === null ? '缺测' : bVal.toFixed(1)+' ℃'}` : '');
+
+    const remTime = p.jobId ? fmtClock(p.remainSec) : '<span class="na" title="无活动任务（不适用）">—</span>';
+    const filPct = clamp((p.filament / 2000) * 100, 0, 100);
+    const lowTickPct = (500 / 2000) * 100;
+    const remH = p.flowRate > 0 && p.filament > 500
+      ? `约 ${((p.filament - 500) / (p.flowRate / 1000) / 60).toFixed(1)} 工艺小时后低料`
+      : (p.filament <= 500 ? '已触发低料阈值 (500 g)' : '当前无消耗，不做预测');
+
+    document.getElementById('inspector').innerHTML = `
+      <div class="insp-head">
+        <div>
+          <h2>${p.name}</h2>
+          <div class="insp-addr">FDM-Pro-250 · ${p.zone} 区 · ${p.row} 排 ${p.col} 列 ${otherZoneNote}</div>
+        </div>
+        <div class="insp-nav">
+          <button class="icon-btn" id="btnPrev" title="上一台">‹</button>
+          <button class="icon-btn" id="btnNext" title="下一台">›</button>
+        </div>
+      </div>
+
+      <div class="srows">
+        <div class="srow ${p.faultMask ? 'tone-fault' : (p.state==='Printing' && !p.offline ? 'tone-run' : '')}">
+          <i></i><span>运行态</span><b>${p.faultMask ? '故障' : STATE_TEXT[p.state]}</b>
+        </div>
+        <div class="srow ${p.offline ? 'tone-off' : ''}">
+          <i></i><span>心跳</span><b>${p.offline ? `离线 · ${p.staleSec}s（真实钟）` : '在线'}</b>
+        </div>
+        <div class="srow ${p.stale ? 'tone-stale' : ''}">
+          <i></i><span>数据</span><b>${p.stale ? `已过期 · ${p.staleSec}s 前` : '新鲜 · 实时'}</b>
+        </div>
+        <div class="srow ${p.faultMask ? 'tone-fault' : ''}">
+          <i></i><span>物理故障</span><b>${FAULT_TEXT[p.faultMask]}</b>
+        </div>
+        <div class="srow ${p.unack ? 'tone-badge' : ''}">
+          <i></i><span>未确认告警</span><b>${p.unack ? `${p.unack} 条 · 待确认` : '0'}</b>
+        </div>
+      </div>
+
+      <div class="insp-sec">
+        <div class="insp-sec-head">
+          <h3>温度</h3>
+          <span class="probe-badge" id="probeBadge">${probeTime || '近 120 点 · 工艺时钟'}</span>
+        </div>
+
+        <div class="mchart">
+          <div class="mc-head">
+            <span>喷头</span><em>${hRange}</em>
+            ${p.showLim ? `<span class="mc-lim">阈值 ${p.hotendLimit.toFixed(1)} ℃</span>` : ''}
+          </div>
+          <div class="spark-host" data-spark-host="hot">${buildSparkSVG('hot', p.hHist, p.hMin, p.hMax, p.hotendLimit, p.showLim, state.probeIdx, p.stale)}</div>
+        </div>
+
+        <div class="mchart">
+          <div class="mc-head"><span>热床</span><em>${bRange}</em></div>
+          <div class="spark-host" data-spark-host="bed">${buildSparkSVG('bed', p.bHist, p.bMin, p.bMax, null, false, state.probeIdx, p.stale)}</div>
+        </div>
+
+        <div class="event-track">${evTicksHtml}</div>
+        <div class="ev-readout" id="evReadout">${activeEvText}</div>
+
+        <div class="rds">
+          <div class="rd"><span>喷头</span><b id="rdHot" class="${ghost} ${hHot}">${fmtTemp(hVal)}</b></div>
+          <div class="rd"><span>热床</span><b id="rdBed" class="${ghost}">${fmtTemp(bVal)}</b></div>
+          <div class="rd"><span>加热功率</span><b class="${ghost}">${p.heaterPower.toFixed(1)}<small>%</small></b></div>
+          <div class="rd"><span>风扇</span><b class="${ghost}">${p.fanPct.toFixed(1)}<small>%</small></b></div>
+          <div class="rd"><span>进给</span><b class="${ghost}">${p.feedRate.toFixed(1)}<small>mm/s</small></b></div>
+          <div class="rd"><span>挤出流量</span><b class="${ghost}">${Math.round(p.flowRate)}<small>mg/min</small></b></div>
+        </div>
+      </div>
+
+      <div class="insp-sec">
+        <div class="insp-sec-head"><h3>任务与耗材</h3><span>${p.jobId ? `#${p.jobId}` : '无任务'}</span></div>
+        <div class="job">
+          <div class="job-row"><span>层数 <b>${p.jobId ? `${p.layer} / ${p.totalLayers}` : '<span class="na">—</span>'}</b></span><span>剩余 <b>${remTime}</b></span></div>
+          <div class="bar"><i style="width:${p.jobId ? p.progress.toFixed(1) : 0}%"></i></div>
+          <div class="job-row" style="margin-top:4px"><span>余料 <b>${Math.round(p.filament)} g</b></span><span style="font-size:11px">${remH}</span></div>
+          <div class="bar bar-fil ${p.filament < 500 ? 'is-low' : ''}"><i style="width:${filPct.toFixed(1)}%"></i><em style="left:${lowTickPct}%"></em></div>
+        </div>
+      </div>
+
+      <div class="insp-sec">
+        <div class="insp-sec-head"><h3>异常演示与处置</h3><span>确认 ≠ 恢复</span></div>
+        <div class="cmd-grid">
+          <button class="btn btn-danger" id="actOvertemp">模拟喷头超温</button>
+          <button class="btn" id="actStall">模拟电机堵转</button>
+          <button class="btn btn-accent" id="actAck" ${p.unack ? '' : 'disabled'}>确认告警</button>
+          <button class="btn btn-ok" id="actClear" ${p.faultMask || p.targetFault ? '' : 'disabled'}>解除故障</button>
+        </div>
+        <div class="cmd-receipt">
+          <b>${state.lastReceipt.text}</b>
+          <em>${state.lastReceipt.status}</em>
+        </div>
+      </div>
+    `;
+
+    // Bind Inspector controls
+    document.getElementById('btnPrev').onclick = () => selectPrinter(p.id > 1 ? p.id - 1 : 100, false);
+    document.getElementById('btnNext').onclick = () => selectPrinter(p.id < 100 ? p.id + 1 : 1, false);
+
+    // Butter-smooth in-place synchronized dual-chart hover cursor (zero full-DOM teardown flicker!)
+    const updateProbeInPlace = () => {
+      const prb = state.probeIdx >= 0 && state.probeIdx < p.hHist.length;
+      const hv = prb ? p.hHist[state.probeIdx] : p.hotend;
+      const bv = prb ? p.bHist[state.probeIdx] : p.bed;
+      const hotHost = document.querySelector('[data-spark-host="hot"]');
+      const bedHost = document.querySelector('[data-spark-host="bed"]');
+      if (hotHost) hotHost.innerHTML = buildSparkSVG('hot', p.hHist, p.hMin, p.hMax, p.hotendLimit, p.showLim, state.probeIdx, p.stale);
+      if (bedHost) bedHost.innerHTML = buildSparkSVG('bed', p.bHist, p.bMin, p.bMax, null, false, state.probeIdx, p.stale);
+      const pb = document.getElementById('probeBadge');
+      if (pb) pb.textContent = prb ? `历史回读 · 工艺 T+${fmtClock(p.tHist[state.probeIdx])}` : '近 120 点 · 工艺时钟';
+      const evR = document.getElementById('evReadout');
+      if (evR) {
+        evR.textContent = (state.activeEventIdx >= 0 && p.events[state.activeEventIdx])
+          ? p.events[state.activeEventIdx].label
+          : (prb ? `工艺 T+${fmtClock(p.tHist[state.probeIdx])} · 喷头 ${hv === null ? '缺测' : hv.toFixed(1)+' ℃'} · 热床 ${bv === null ? '缺测' : bv.toFixed(1)+' ℃'}` : '');
+      }
+      const rdH = document.getElementById('rdHot'), rdB = document.getElementById('rdBed');
+      if (rdH) {
+        rdH.className = `${ghost} ${(hv !== null && hv >= p.hotendLimit) ? 'is-hot' : ''}`;
+        rdH.innerHTML = fmtTemp(hv);
+      }
+      if (rdB) {
+        rdB.className = ghost;
+        rdB.innerHTML = fmtTemp(bv);
+      }
+    };
+
+    document.querySelectorAll('.spark-host').forEach(host => {
+      host.addEventListener('pointermove', e => {
+        const r = host.getBoundingClientRect();
+        const frac = clamp((e.clientX - r.left) / (r.width * 0.90), 0, 1);
+        const idx = Math.round(frac * (p.hHist.length - 1));
+        if (idx !== state.probeIdx) {
+          state.probeIdx = idx;
+          state.activeEventIdx = -1;
+          updateProbeInPlace();
+        }
+      });
+      host.addEventListener('pointerleave', () => {
+        if (state.activeEventIdx < 0 && state.probeIdx !== -1) {
+          state.probeIdx = -1;
+          updateProbeInPlace();
+        }
+      });
+    });
+
+    // Clickable event ticks on shared baseline
+    document.querySelectorAll('.ev-tick').forEach(btn => {
+      btn.onclick = () => {
+        const idx = Number(btn.dataset.ev);
+        if (state.activeEventIdx === idx) {
+          state.activeEventIdx = -1; state.probeIdx = -1;
+        } else {
+          state.activeEventIdx = idx;
+          const ev = p.events[idx];
+          // Snap dual cursor to closest sample timestamp
+          let bestI = p.tHist.length - 1, bestD = Infinity;
+          for (let i = 0; i < p.tHist.length; i++) {
+            const d = Math.abs(p.tHist[i] - ev.procSec);
+            if (d < bestD) { bestD = d; bestI = i; }
+          }
+          state.probeIdx = bestI;
+        }
+        renderInspector();
+      };
+    });
+
+    // Principle-clear fault workflow (Codex Gem ④)
+    document.getElementById('actOvertemp').onclick = () => {
+      state.cmdSeq++;
+      p.targetFault = 1; // Temperature ramps first; alarm/lamp trigger ONLY when crossing limit!
+      state.lastReceipt = { text: `#${state.cmdSeq} 已发往 ${p.code}，等待温升越阈`, status: 'Executed' };
+      renderInspector();
+    };
+    document.getElementById('actStall').onclick = () => {
+      state.cmdSeq++;
+      p.targetFault = 8; p.faultMask = 8; p.state = 'Fault';
+      p.unack += 1; p.sev = 'critical';
+      p.events.push({ kind: 'raise', procSec: state.processSec, temp: p.hotend, label: `触发时 ${p.hotend.toFixed(1)} ℃ · 电机堵转` });
+      state.lastReceipt = { text: `#${state.cmdSeq} ${p.code} 电机堵转已触发`, status: 'Executed' };
+      refreshAll();
+    };
+    document.getElementById('actAck').onclick = () => {
+      state.cmdSeq++;
+      p.unack = 0; p.sev = 'none';
+      const still = p.faultMask ? `仍${FAULT_TEXT[p.faultMask]}` : '已物理恢复';
+      p.events.push({ kind: 'ack', procSec: state.processSec, temp: p.hotend, label: `确认时 ${p.hotend.toFixed(1)} ℃ · ${still}` });
+      state.lastReceipt = { text: `${p.code} 告警已人工确认（${still}）`, status: 'Committed' };
+      refreshAll();
+    };
+    document.getElementById('actClear').onclick = () => {
+      state.cmdSeq++;
+      const wasStall = p.faultMask === 8;
+      p.targetFault = 0;
+      if (wasStall) {
+        p.faultMask = 0; p.state = p.jobId ? 'Printing' : 'Idle';
+        p.events.push({ kind: 'rec', procSec: state.processSec, temp: p.hotend, label: `物理恢复 ${p.hotend.toFixed(1)} ℃ · 堵转解除` });
+        state.lastReceipt = { text: `#${state.cmdSeq} ${p.code} 堵转已解除`, status: 'Executed' };
+      } else {
+        state.lastReceipt = { text: `#${state.cmdSeq} ${p.code} 已解除注入，等待回落阈下`, status: 'Executed' };
+      }
+      refreshAll();
+    };
+  }
+
+  // =========================================================================
+  // 12. Selection, Keyboard Navigation & Top Controls
+  // =========================================================================
+  function selectPrinter(id, fromMouseIn2D) {
+    if (state.selectedId === id) return;
+    prevSelectedIdForSlide = state.selectedId;
+    state.selectedId = id;
+    // Instant same-frame swap: clear historical probe & never interpolate between two different printers!
+    state.probeIdx = -1;
+    state.activeEventIdx = -1;
+    // In F macro focus, translate ONLY focus point keeping exact yaw/pitch/dist for precision comparison!
+    if (state.mode === '3d' && state.inMacroFocus) {
+      const p = printers.find(x => x.id === id);
+      if (p) animateCam({ yaw: goalCam.yaw, pitch: goalCam.pitch, dist: goalCam.dist, tx: p.x, tz: p.z }, 220);
+    }
+    updateSelectionFrame(fromMouseIn2D);
+    renderInspector();
+  }
+
+  function refreshAll() {
+    renderZonesSummary();
+    update2DTiles();
+    updateSelectionFrame(false);
+    renderInspector();
+  }
+
+  // Mode buttons: 3D 车间 & 平面 (100% symmetric dual-purpose rules!)
+  document.querySelectorAll('#modeSeg button').forEach(btn => {
+    btn.onclick = () => {
+      if (btn.dataset.mode === '3d') {
+        if (state.mode === '3d') enterZenith3D();
+        else if (state.mode === '2d-100' || state.mode === '2d-25' || state.mode === 'to-2d') transition2DTo3D();
+      } else {
+        if (state.mode === '2d-25') collapseZoneTo100();
+        else if (state.mode === '3d' || state.mode === 'to-3d') transition3DTo2D();
+      }
+    };
+  });
+
+  document.getElementById('btnPano').onclick = () => {
+    state.inMacroFocus = false;
+    updateFocusBtn();
+    animateCam(getPanoPose(), 460);
+  };
+  document.getElementById('btnFocus').onclick = () => toggleMacroFocus(false);
+
+  document.querySelectorAll('#speedSeg button').forEach(b => {
+    b.onclick = () => {
+      state.speed = Number(b.dataset.spd);
+      document.querySelectorAll('#speedSeg button').forEach(x => x.classList.toggle('is-on', x === b));
+      document.getElementById('x10Badge').classList.toggle('is-on', state.speed === 10);
+    };
+  });
+
+  document.getElementById('themeBtn').onclick = () => {
+    state.theme = state.theme === 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = state.theme;
+    state.themeTarget = state.theme === 'dark' ? 1.0 : 0.0;
+    document.getElementById('themeIcon').innerHTML = state.theme === 'dark'
+      ? '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>'
+      : '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>';
+  };
+
+  window.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      if (state.mode === '2d-25') collapseZoneTo100();
+      else if (state.mode === '3d' && state.inMacroFocus) toggleMacroFocus(false);
+    } else if (e.key === 'f' || e.key === 'F') {
+      if (state.mode === '3d') toggleMacroFocus(false);
+    } else if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)) {
+      e.preventDefault();
+      const cur = printers.find(x => x.id === state.selectedId);
+      if (!cur) return;
+      const d = { ArrowUp:[0,-1], ArrowDown:[0,1], ArrowLeft:[-1,0], ArrowRight:[1,0] }[e.key];
+      const next = byGrid.get(`${cur.gx + d[0]},${cur.gz + d[1]}`);
+      if (next) {
+        if (state.mode === '2d-25' && next.zone !== state.expandedZone) return;
+        selectPrinter(next.id, false); // Keyboard jumps snap cleanly, never dragging box across unrelated tiles
+      }
+    }
+  });
+
+  window.addEventListener('resize', () => {
+    computeStageRegistration();
+    if (state.mode === '3d' && Math.abs(cam.pitch - Math.PI/2) < 0.02) {
+      Object.assign(cam, getZenithPose());
+      Object.assign(goalCam, cam);
+    }
+  });
+
+  // =========================================================================
+  // 13. 1s Real-Time Physics Tick (Real Thermal Ramp Across Threshold!)
+  // =========================================================================
+  setInterval(() => {
+    state.realSec += 1;
+    state.processSec += state.speed;
+    document.getElementById('clkProc').textContent = 'T+' + fmtClock(state.processSec);
+    document.getElementById('clkReal').textContent = fmtClock(state.realSec);
+
+    for (const p of printers) {
+      if (p.offline || p.stale) { p.staleSec += 1; continue; }
+
+      // Real thermal trajectory: injected OverTemp ramps smoothly until crossing hotendLimit!
+      let goalH = p.state === 'Idle' ? 26.5 : (p.state === 'Paused' ? 195 : 220 + (p.id % 11));
+      if (p.targetFault === 1) goalH = p.hotendLimit + 23.0;
+      const step = p.targetFault === 1 ? 0.34 : 0.24;
+      p.hotend += (goalH - p.hotend) * step + (Math.random() - 0.5) * 1.2;
+      p.bed += ((p.state === 'Idle' ? 25.0 : 64.5) - p.bed) * 0.16 + (Math.random() - 0.5) * 0.35;
+
+      // Principle-clear threshold crossing (Codex Gem ④)
+      if (p.targetFault === 1 && p.faultMask === 0 && p.hotend >= p.hotendLimit) {
+        p.faultMask = 1; p.state = 'Fault'; p.unack += 1; p.sev = 'critical';
+        p.events.push({ kind: 'raise', procSec: state.processSec, temp: p.hotend, label: `触发时 ${p.hotend.toFixed(1)} ℃ · 喷头超温` });
+        if (p.id === state.selectedId) {
+          state.lastReceipt = { text: `${p.code} 越过 ${p.hotendLimit} ℃ 阈值，塔灯与告警已激活`, status: 'Active' };
+        }
+      } else if (p.targetFault === 0 && p.faultMask === 1 && p.hotend < p.hotendLimit - 2.0) {
+        p.faultMask = 0; p.state = p.jobId ? 'Printing' : 'Idle';
+        p.events.push({ kind: 'rec', procSec: state.processSec, temp: p.hotend, label: `物理恢复 ${p.hotend.toFixed(1)} ℃${p.unack ? ' · 未确认保留' : ''}` });
+        if (p.id === state.selectedId) {
+          state.lastReceipt = { text: `${p.code} 已回落阈下，物理故障解除${p.unack ? '（待确认仍保留）' : ''}`, status: 'Recovered' };
+        }
+      }
+
+      if (p.state === 'Printing' && p.faultMask === 0) {
+        p.progress = (p.progress + 0.08 * state.speed) % 100;
+        p.layer = Math.max(1, Math.round(p.progress * 0.85));
+        p.remainSec = Math.max(0, Math.round((100 - p.progress) * 28));
+        p.filament = Math.max(120, p.filament - 0.15 * state.speed);
+      }
+
+      p.hHist.push(p.hotend); p.hHist.shift();
+      p.bHist.push(p.bed);    p.bHist.shift();
+      p.tHist.push(state.processSec); p.tHist.shift();
+      // Keep event ticks within visible time window
+      const cutoff = p.tHist[0];
+      while (p.events.length > 0 && p.events[0].procSec < cutoff) {
+        p.events.shift();
+        if (state.activeEventIdx >= 0) state.activeEventIdx--;
+      }
+    }
+    refreshAll();
+  }, 1000);
+
+  // =========================================================================
+  // 14. Boot — Open Directly into Calm 40° Stereoscopic Panorama (Zero Splash)
+  // =========================================================================
+  build2DPlanDOM();
+  computeStageRegistration();
+  const hash = location.hash || '';
+  if (hash.includes('light')) {
+    state.theme = 'light';
+    document.documentElement.style.setProperty('--m-theme', '0ms');
+    document.documentElement.dataset.theme = 'light';
+    state.themeT = 0.0; state.themeTarget = 0.0;
+    document.getElementById('themeIcon').innerHTML = '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>';
+    requestAnimationFrame(() => document.documentElement.style.removeProperty('--m-theme'));
+  }
+  if (!gl || hash.includes('2d')) {
+    setStageMode('2d-100');
+    planEl.classList.add('is-visible');
+    glCanvas.classList.add('is-faded');
+    layout2DZones();
+    if (hash.includes('2d-B')) {
+      state.expandedZone = 'B';
+      setStageMode('2d-25');
+      for (const oz of ZONES) {
+        zoneSlots[oz.key].classList.toggle('is-dimmed', oz.key !== 'B');
+        zoneSlots[oz.key].classList.toggle('is-expanded', oz.key === 'B');
+      }
+      layout2DZones();
+      zoneSlots['B'].classList.add('details-in');
+    }
+  } else {
+    const startPose = hash.includes('zenith') ? getZenithPose() : getPanoPose();
+    Object.assign(cam, startPose);
+    Object.assign(goalCam, startPose);
+    if (hash.includes('zenith')) {
+      const zs = document.getElementById('zonesSummary');
+      if (zs) { zs.style.transition = 'none'; zs.style.opacity = '0'; requestAnimationFrame(() => zs.style.transition = ''); }
+    }
+  }
+  refreshAll();
+
+  function frame(now) {
+    render3D(now);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
