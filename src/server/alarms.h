@@ -12,13 +12,17 @@ using namespace fdm::common;
 
 std::vector<AlarmRule> initialRules(const FleetInitConfig &config);
 using RuleKey = std::pair<std::uint64_t, std::uint32_t>;
+using RuleMap = std::map<RuleKey, AlarmRule>;
 
 class AlarmBook {
 public:
     void restore(const std::vector<AlarmRecord> &events);
     void select(const BatchId &batch, std::uint64_t utc);
+    std::string loadRules(const std::vector<AlarmRule> &saved,
+                          const std::vector<AlarmRule> &required = {});
+    std::string planRules(const std::vector<AlarmRule> &expected,
+                          std::vector<AlarmRule> &missing) const;
     void install(const AlarmRule &rule);
-    const AlarmRule *find(const AlarmRule &rule) const;
     bool prepare(AlarmRule &rule) const;
     void interrupt(std::uint32_t device);
     void sample(DeviceVisualState &state);
@@ -56,7 +60,7 @@ private:
     void badge(const AlarmRecord &record, bool add);
 
     BatchId batch_ {};
-    std::map<RuleKey, AlarmRule> rules_;
+    RuleMap rules_;
     std::map<EventKey, AlarmRecord> events_;
     std::set<EventKey> acknowledging_;
     std::map<Key, std::uint64_t> active_;

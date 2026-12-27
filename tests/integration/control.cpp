@@ -17,7 +17,7 @@ static void writeFixture(const QString &path, const QJsonObject &object)
     CHECK(file.write(bytes) == bytes.size() && file.flush());
 }
 
-void Controlled::start()
+void Controlled::begin()
 {
     QTcpServer servicePort, testPort;
     CHECK(servicePort.listen(QHostAddress::LocalHost, s.config.listen_port));
@@ -56,14 +56,24 @@ void Controlled::start()
                             {"creation", QString::number(s.process.creation)},
                             {"program", argument("--simulator-path")}});
     servicePort.close();
-    s.start();
+    s.open();
+    CHECK(s.controller->startSimulator(s.config));
+    CHECK(QTest::qWaitFor([&] { return wire.count(fromSim, MsgType::HelloReq) == 2; }));
+    control.connectToHost(QHostAddress::LocalHost, port);
+    CHECK(control.waitForConnected(3000));
+    log("control pid=%1 test_port=%2 trace_port=%3", pid, port, tracePort);
+}
+
+void Controlled::start()
+{
+    begin();
+    const auto pid = simulator.processId();
+    s.waitReady();
     CHECK(s.process.pid == pid && simulator.state() == QProcess::Running);
     CHECK(wire.good && wire.count(fromSim, MsgType::HelloReq) == 2);
     CHECK(wire.count(fromServer, MsgType::HelloAck) == 2);
     CHECK(wire.count(fromSim, MsgType::FreshSnapshot) == 1);
-    control.connectToHost(QHostAddress::LocalHost, port);
-    CHECK(control.waitForConnected(3000));
-    log("control pid=%1 test_port=%2 trace_port=%3 true_hello_pairs=2", pid, port, tracePort);
+    log("control pid=%1 true_hello_pairs=2", pid);
 }
 
 DeviceVisualState Controlled::report(std::uint32_t globalVersion)

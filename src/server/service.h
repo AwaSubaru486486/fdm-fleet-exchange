@@ -56,8 +56,10 @@ struct Device {
     std::map<std::uint64_t, std::uint64_t> gaps;
     std::uint64_t liveStart = 0;
     std::uint64_t lastBeat = 0;
-    std::uint64_t lastBeatUtc = 0;
+    bool seenValidBeat = false;
     bool timeoutReported = false;
+
+    bool awaitingFirstBeat() const { return !seenValidBeat && !timeoutReported; }
 };
 
 class Service : public QObject {
@@ -86,10 +88,13 @@ private:
     };
 
     void changeHealth(std::string detail = {});
+    void publishVisual(const Device &device);
+    void checkHeartbeat(Device &device, std::uint64_t now);
     void degraded(std::string reason = {});
     void save(std::function<PersistReceipt(IDataRepository &)> operation, ReceiptCallback done = {});
     void saveAlarms();
     void archive(const DeviceVisualState &state);
+    bool resolvePendingMatch(Device &device, const DeviceVisualState &original);
     void archiveHistory(Device &device, const DeviceVisualState &original);
     void classifyAndArchive(const Device &device, DeviceVisualState copy);
     void flushHistory(Device &device, bool all);
@@ -97,7 +102,7 @@ private:
     void terminal(const TaskTerminalRecord &task);
     PersistReceipt commitTerminal(IDataRepository &repo, const TaskTerminalRecord &task);
     void initializeRules();
-    void saveNextRule(std::uint64_t id);
+    void saveNextRule();
     void check();
     void cancelStop();
     void drainStop();
@@ -151,7 +156,7 @@ private:
         AlarmRule rule;
         ReceiptCallback done;
     };
-    std::map<std::uint64_t, std::deque<RuleUpdate>> ruleUpdates_;
+    std::deque<RuleUpdate> ruleUpdates_;
     // Initialized once during restore, then owned exclusively by the writer.
     std::set<TaskKey> recordedTasks_;
     std::map<CommandKey, CommandDispatchRecord> pending_;

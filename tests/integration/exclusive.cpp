@@ -1,4 +1,4 @@
-#include "session.h"
+#include "rules.h"
 
 #include <atomic>
 
@@ -57,7 +57,7 @@ void exclusiveRestore()
     a.config.initial_rules = {30000, 100000, 12000};
     a.start();
     const auto f = a.filter();
-    auto rule = a.repo->rules().at(0);
+    auto rule = ruleFor(a.repo->rules(), 1);
     rule.threshold_value = 27000;
     CHECK(a.controller->updateRule(rule).status == ArchiveStatus::Committed);
     const auto job = jobId(a.execute(insertJob()));
@@ -112,7 +112,7 @@ void exclusiveRestore()
     CHECK(c.health.active_batch_id == f.run_batch_id && launchedProcesses() == launched);
     CHECK(c.visuals.back().unacknowledged_count == 1 && c.visuals.back().sample.job_id == job);
     CHECK(findSample(c.repo->history(f), cold.sample.sample_seq).sample == cold.sample);
-    const auto saved = c.repo->rules().at(0);
+    const auto saved = ruleFor(c.repo->rules(), 1);
     CHECK(saved.threshold_value == 27000 && saved.rule_version == active.rule_version);
     const auto orders = c.repo->commands(f);
     CHECK(orders.size() == prior.size());

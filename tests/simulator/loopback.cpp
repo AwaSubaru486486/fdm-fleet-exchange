@@ -187,6 +187,7 @@ bool Loopback::handshake()
 {
     TypedMessage message;
     return ctrl.acknowledge() && data.acknowledge()
+        && ctrl.read(message) && message.type == MsgType::HeartbeatBatch
         && data.read(message) && message.type == MsgType::FreshSnapshot;
 }
 

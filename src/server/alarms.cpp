@@ -43,7 +43,12 @@ std::vector<AlarmRule> initialRules(const FleetInitConfig &config)
     link.threshold_value = config.offline_timeout_ms;
     std::vector<AlarmRule> result {hot, sustained, rise, bed, low, link};
 
-    // Reserve a stable block per device. Only store overrides that differ.
+    // Device overrides retain their fleet ID. These are the versions for
+    // an empty database. Planning also accounts for persisted edits.
+    std::map<std::uint64_t, std::uint32_t> versions;
+    for (const auto &rule : result) {
+        versions[rule.rule_id] = rule.rule_version;
+    }
     for (const auto &device : config.devices) {
         for (AlarmRule rule : {hot, sustained, bed, low}) {
             std::int64_t limit = device.hotend_limit_centi_c;
@@ -54,7 +59,7 @@ std::vector<AlarmRule> initialRules(const FleetInitConfig &config)
             }
             if (limit != rule.threshold_value) {
                 rule.device_id = device.device_id;
-                rule.rule_id += 100ULL * device.device_id;
+                rule.rule_version = ++versions[rule.rule_id];
                 rule.threshold_value = limit;
                 result.push_back(rule);
             }
@@ -132,40 +137,17 @@ void AlarmBook::select(const BatchId &batch, std::uint64_t utc)
     std::erase_if(anchors_, [&](const auto &entry) { return std::get<0>(entry.first) != batch; });
 }
 
-void AlarmBook::install(const AlarmRule &rule)
+static bool compatible(const AlarmRule &saved, const AlarmRule &expected)
 {
-    rules_[{rule.rule_id, rule.device_id}] = rule;
+    return saved.field == expected.field && saved.kind == expected.kind
+        && saved.trigger_below == expected.trigger_below && saved.clock == expected.clock;
 }
 
-const AlarmRule *AlarmBook::find(const AlarmRule &rule) const
+static bool nextVersion(const RuleMap &rules, AlarmRule &rule)
 {
-    const auto it = rules_.find({rule.rule_id, rule.device_id});
-    return it == rules_.end() ? nullptr : &it->second;
-}
-
-bool AlarmBook::prepare(AlarmRule &rule) const
-{
-    const auto *old = find(rule);
-    if (!rule.rule_id || rule.clock != AlarmClock::Process || rule.field >= Field::JobId
-        || rule.kind < Kind::OverLimit || rule.kind > Kind::RateOfChange
-        || rule.severity > AlarmSeverity::Critical
-        || (rule.kind == Kind::Sustained && !rule.duration_ms)
-        || (rule.kind == Kind::RateOfChange && !rule.rate_threshold_per_s)) {
-        return false;
-    }
-    // The event and window keys contain device and rule ID, but not the
-    // origin (fleet or override). Versions must be unique across both.
-    const auto first = rules_.lower_bound({rule.rule_id, 0});
-    if (!old && rule.device_id && first != rules_.end()
-        && first->first == RuleKey{rule.rule_id, 0}) {
-        old = &first->second;
-    }
-    if (old && (old->clock != rule.clock || old->kind != rule.kind || old->field != rule.field
-                || old->trigger_below != rule.trigger_below)) {
-        return false;
-    }
     std::uint32_t highest = 0;
-    for (auto it = first; it != rules_.end() && it->first.first == rule.rule_id; ++it) {
+    for (auto it = rules.lower_bound({rule.rule_id, 0});
+         it != rules.end() && it->first.first == rule.rule_id; ++it) {
         highest = std::max(highest, it->second.rule_version);
     }
     if (highest == UINT32_MAX) {
@@ -173,6 +155,108 @@ bool AlarmBook::prepare(AlarmRule &rule) const
     }
     rule.rule_version = highest + 1;
     return true;
+}
+
+static std::string overrideConflict(const RuleMap &rules, const AlarmRule *edit = nullptr)
+{
+    using Target = std::tuple<std::uint32_t, Field, Kind, AlarmClock>;
+    std::map<Target, std::uint64_t> owners;
+    auto check = [&](const AlarmRule &rule) -> std::string {
+        if (!rule.device_id) {
+            return {};
+        }
+        const auto base = rules.find({rule.rule_id, 0});
+        const Target target {rule.device_id, rule.field, rule.kind, rule.clock};
+        const auto [owner, inserted] = owners.emplace(target, rule.rule_id);
+        if (base != rules.end() && compatible(base->second, rule)
+            && (inserted || owner->second == rule.rule_id)) {
+            return {};
+        }
+        const auto prefix = "逐机规则冲突，设备 " + std::to_string(rule.device_id)
+            + " 的规则 " + std::to_string(rule.rule_id);
+        if (base == rules.end()) {
+            return prefix + " 缺少同编号全场规则";
+        }
+        if (!compatible(base->second, rule)) {
+            return prefix + " 与全场规则结构冲突";
+        }
+        return prefix + " 与规则 " + std::to_string(owner->second) + " 重复覆盖同一指标";
+    };
+    for (const auto &[key, rule] : rules) {
+        if (auto error = check(rule); !error.empty()) {
+            return error;
+        }
+    }
+    return edit ? check(*edit) : std::string{};
+}
+
+std::string AlarmBook::loadRules(const std::vector<AlarmRule> &saved,
+                                 const std::vector<AlarmRule> &required)
+{
+    RuleMap checked;
+    for (const auto &rule : saved) {
+        if (!checked.emplace(RuleKey{rule.rule_id, rule.device_id}, rule).second) {
+            return "规则冲突，存储中存在重复的规则与设备编号";
+        }
+    }
+    if (auto error = overrideConflict(checked); !error.empty()) {
+        return error;
+    }
+    for (const auto &rule : required) {
+        const auto it = checked.find({rule.rule_id, rule.device_id});
+        if (it == checked.end() || !compatible(it->second, rule)) {
+            return "初始规则回读不完整或结构冲突";
+        }
+    }
+    rules_ = std::move(checked);
+    return {};
+}
+
+std::string AlarmBook::planRules(const std::vector<AlarmRule> &expected,
+                                 std::vector<AlarmRule> &missing) const
+{
+    RuleMap planned = rules_;
+    for (auto rule : expected) {
+        const RuleKey key {rule.rule_id, rule.device_id};
+        const auto saved = planned.find(key);
+        if (saved != planned.end()) {
+            if (!compatible(saved->second, rule)) {
+                return "初始规则结构冲突，已保留原规则";
+            }
+            continue;
+        }
+        if (rule.device_id && !nextVersion(planned, rule)) {
+            return "逐机规则版本已耗尽，无法补齐";
+        }
+        planned.emplace(key, rule);
+        missing.push_back(rule);
+    }
+    // Validate the union before the first write, even on a complete database.
+    return overrideConflict(planned);
+}
+
+void AlarmBook::install(const AlarmRule &rule)
+{
+    rules_[{rule.rule_id, rule.device_id}] = rule;
+}
+
+bool AlarmBook::prepare(AlarmRule &rule) const
+{
+    if (!rule.rule_id || rule.clock != AlarmClock::Process || rule.field >= Field::JobId
+        || rule.kind < Kind::OverLimit || rule.kind > Kind::RateOfChange
+        || rule.severity > AlarmSeverity::Critical
+        || (rule.kind == Kind::Sustained && !rule.duration_ms)
+        || (rule.kind == Kind::RateOfChange && !rule.rate_threshold_per_s)) {
+        return false;
+    }
+    const auto old = rules_.find({rule.rule_id, rule.device_id});
+    if (old != rules_.end() && !compatible(old->second, rule)) {
+        return false;
+    }
+    if (rule.device_id && !overrideConflict(rules_, &rule).empty()) {
+        return false;
+    }
+    return nextVersion(rules_, rule);
 }
 
 bool AlarmBook::applies(const AlarmRule &rule, std::uint32_t device) const

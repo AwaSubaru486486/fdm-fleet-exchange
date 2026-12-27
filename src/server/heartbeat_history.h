@@ -12,6 +12,12 @@ class HeartbeatHistory {
 public:
     void beat(std::uint64_t sequence, std::uint64_t sentUtc)
     {
+        if (!hasFirstBeat_) {
+            hasFirstBeat_ = true;
+            firstBeatSeq_ = sequence;
+            firstBeatUtc_ = sentUtc;
+        }
+        lastSentUtc_ = sentUtc;
         if (!ranges_.empty()) {
             auto &last = ranges_.back();
             if (!last.offline) {
@@ -33,17 +39,23 @@ public:
         append({sequence, sequence, false, sentUtc});
     }
 
-    void timeout(std::uint64_t boundaryUtc)
+    void timeout(std::uint32_t timeoutMs)
     {
-        std::uint64_t first = 1;
-        if (!ranges_.empty()) {
-            const auto &last = ranges_.back();
-            if (last.offline || last.to == UINT64_MAX) {
-                return;
-            }
-            first = last.to + 1;
+        // Before the first CTRL beat there is no simulator UTC anchor.
+        // A local timeout proves present loss, not when old rows were sampled.
+        if (ranges_.empty() || ranges_.back().offline || ranges_.back().to == UINT64_MAX) {
+            return;
         }
-        append({first, UINT64_MAX, true, boundaryUtc});
+        const auto boundary = lastSentUtc_ && lastSentUtc_ <= UINT64_MAX - timeoutMs
+            ? lastSentUtc_ + timeoutMs : UINT64_MAX;
+        append({ranges_.back().to + 1, UINT64_MAX, true, boundary});
+    }
+
+    bool beforeFirstBeat(const common::TelemetrySample &sample) const
+    {
+        return hasFirstBeat_ && (sample.sample_seq < firstBeatSeq_
+            || (sample.sample_seq == firstBeatSeq_
+                && (!firstBeatUtc_ || sample.sample_real_utc_ms < firstBeatUtc_)));
     }
 
     bool beyondOnlineEnd(std::uint64_t sequence) const
@@ -56,6 +68,9 @@ public:
         history.offline = false;
         history.data_stale = true; // No continuous evidence for this sample.
         const auto &sample = history.sample;
+        if (beforeFirstBeat(sample)) {
+            return;
+        }
         for (auto it = ranges_.rbegin(); it != ranges_.rend(); ++it) {
             if (sample.sample_seq < it->from || sample.sample_seq > it->to) {
                 continue;
@@ -66,7 +81,8 @@ public:
                 history.offline = sample.sample_real_utc_ms >= it->boundaryUtc
                     && sample.sample_real_utc_ms < it->endUtc;
             } else {
-                if (sample.sample_seq == it->from && sample.sample_real_utc_ms < it->boundaryUtc) {
+                if (sample.sample_seq == it->from
+                    && (!it->boundaryUtc || sample.sample_real_utc_ms < it->boundaryUtc)) {
                     continue; // May be in an earlier outage or before this console started.
                 }
                 history.data_stale = false;
@@ -94,6 +110,11 @@ private:
     }
 
     std::deque<Range> ranges_;
+    // The first boundary outlives eviction of the oldest coverage ranges.
+    bool hasFirstBeat_ = false;
+    std::uint64_t firstBeatSeq_ = 0;
+    std::uint64_t firstBeatUtc_ = 0;
+    std::uint64_t lastSentUtc_ = 0;
 };
 
 } // namespace fdm::server

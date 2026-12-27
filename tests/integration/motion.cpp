@@ -1,4 +1,4 @@
-#include "session.h"
+#include "control.h"
 
 namespace wave {
 
@@ -65,8 +65,9 @@ static void exerciseFault(Session &s, FaultBit fault, std::uint64_t job)
 
 void motionAndExport()
 {
-    Session s;
-    s.start();
+    Controlled c;
+    auto &s = c.s;
+    c.start();
     const auto filter = s.filter();
     const auto start = s.execute(insertJob());
     const auto job = jobId(start);
@@ -97,10 +98,11 @@ void motionAndExport()
         second, done.sample_seq);
     const auto slow = s.execute(intent(CommandType::SetSpeedMultiplier, SetSpeedCommandParams{100}));
     cadence(s, 100, slow.evidence.applied_global_control_version);
-    s.stop();
+    c.stop();
     s.close();
     s.repo = createDataRepository(s.database.toStdString());
     CHECK(findSample(s.repo->history(filter), original.sample.sample_seq).sample == original.sample);
+    checkColdFlow(c, filter);
     checkStatisticsAndCsv(s, filter);
 }
 

@@ -1,10 +1,77 @@
-#include "session.h"
+#include "control.h"
 
 #include <QFile>
 #include <algorithm>
 #include <map>
 
 namespace wave {
+
+// 冷启两种时序都只有一代通道。先从线路建立首拍、快照和 Live 全集，
+// 以工艺时差独立计时，随后才读取归档。n=0 是未采样的快照，不作区间左端。
+void checkColdFlow(const Controlled &c, const HistoryQueryFilter &filter)
+{
+    const auto &s = c.s;
+    std::vector<TelemetrySample> live;
+    std::uint64_t first = 0, last = 0, observed = 0, printing = 0;
+    unsigned beats = 0;
+    CHECK(c.wire.good && c.wire.count(fromSim, MsgType::HelloReq) == 2);
+    CHECK(c.wire.count(fromSim, MsgType::FreshSnapshot) == 1);
+    CHECK(!c.wire.count(fromSim, MsgType::BackfillBatch));
+    const auto snap = c.wire.last(fromSim, MsgType::FreshSnapshot).body<FreshSnapshotPayload>();
+    CHECK(snap.items.size() == 1 && snap.items.front().latest_sample.sample_seq == 0);
+    for (const auto &p : c.wire.packets) {
+        if (p.direction != fromSim) {
+            continue;
+        }
+        CHECK(p.frame.header.run_batch_id == filter.run_batch_id);
+        if (p.frame.header.msg_type == MsgType::HeartbeatBatch) {
+            const auto beat = p.body<HeartbeatBatchPayload>();
+            CHECK(beat.items.size() == 1 && beat.items.front().device_id == 37 && beat.items.front().alive_flag);
+            if (!beats++) {
+                CHECK(!beat.items.front().last_sample_seq && beat.monotonic_send_ms < 500);
+                first = beat.real_send_utc_ms;
+            } else {
+                CHECK(beat.real_send_utc_ms >= last && beat.real_send_utc_ms - last < s.config.offline_timeout_ms);
+            }
+            last = beat.real_send_utc_ms;
+        } else if (p.frame.header.msg_type == MsgType::TelemetryBatch) {
+            const auto batch = p.body<TelemetryBatchPayload>();
+            for (const auto &a : batch.samples) {
+                CHECK(a.device_id == 37 && a.sample_seq == live.size() + 1);
+                CHECK(a.field_states.get(TelemetryFieldIndex::DeviceState) == FieldStatus::Valid);
+                CHECK(a.device_state != DeviceState::Offline);
+                if (!live.empty()) {
+                    const auto &left = live.back();
+                    const auto dt = a.process_time_ms - left.process_time_ms;
+                    CHECK(dt == 500);
+                    observed += dt;
+                    if (left.device_state == DeviceState::Printing) {
+                        printing += dt;
+                    }
+                }
+                live.push_back(a);
+            }
+        }
+    }
+    CHECK(beats >= 2 && first && live.size() >= 4 && first <= live.front().sample_real_utc_ms);
+    CHECK(live.back().sample_real_utc_ms < last + s.config.offline_timeout_ms);
+    CHECK(observed == live.back().process_time_ms - live.front().process_time_ms);
+    CHECK(!s.visuals.empty() && std::none_of(s.visuals.begin(), s.visuals.end(),
+                                             [](const auto &v) { return v.offline; }));
+    const auto rows = s.repo->history(filter);
+    const auto stats = s.repo->statistics(filter);
+    CHECK(rows.size() == live.size() + 1 && rows.front().source == SampleSource::Snapshot);
+    CHECK(samplesHaveSameSourceFacts(rows.front().sample, snap.items.front().latest_sample));
+    for (size_t i = 0; i < live.size(); ++i) {
+        const auto &row = rows[i + 1];
+        CHECK(row.run_batch_id == filter.run_batch_id && samplesHaveSameSourceFacts(row.sample, live[i]));
+        CHECK(row.source == SampleSource::Live && !row.offline && !row.data_stale);
+    }
+    CHECK(stats.observed_ms == observed && stats.printing_ms == printing);
+    log("W2-B01 case=%1 beats=%2 first_n=0 callbacks=%3 offline_flashes=0 n=1,2 Live=1 offline=0 stale=0 "
+        "rows=%4 live=%5 wire_observed_ms=%6 db_observed_ms=%7 missing_ms=0 wire_printing_ms=%8",
+        argument("--case"), beats, s.visuals.size(), rows.size(), live.size(), observed, stats.observed_ms, printing);
+}
 
 static QByteArray csvRow(const DeviceVisualState &v)
 {
@@ -91,7 +158,8 @@ void checkStatisticsAndCsv(Session &s, const HistoryQueryFilter &filter)
         const auto &previous = rows[i - 1];
         CHECK(a.sample_seq == previous.sample.sample_seq + 1);
         CHECK(a.process_time_ms == previous.sample.process_time_ms + 500);
-        if (!previous.offline && !previous.data_stale && !rows[i].offline && !rows[i].data_stale) {
+        if (i > 1) {
+            CHECK(!previous.offline && !previous.data_stale && !rows[i].offline && !rows[i].data_stale);
             observed += 500;
             if (previous.sample.device_state == DeviceState::Printing) {
                 printing += 500;

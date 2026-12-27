@@ -20,6 +20,12 @@ Simulator::Simulator(const FleetInitConfig &config, const HelloReqPayload &ident
     drain_limit_.setTimerType(Qt::PreciseTimer);
     connect(&drain_limit_, &QTimer::timeout, this, &Simulator::drainTimeout);
     connect(&timer_, &QTimer::timeout, this, &Simulator::tick);
+    connect(&ctrl_, &Channel::opened, this, [this] {
+        if (phase_ == Phase::Running) {
+            advance();
+            sendHeartbeat(clock_.elapsed());
+        }
+    });
     connect(&ctrl_, &Channel::received, this, &Simulator::handleControl);
     connect(&data_, &Channel::opened, this, &Simulator::snapshot);
     connect(&data_, &Channel::wrote, this, &Simulator::dataWritten);
@@ -67,12 +73,28 @@ void Simulator::tick()
         return;
     }
     next_report_ms_ = (now / 1000 + 1) * 1000;
-    if (ctrl_.ready()) {
-        ctrl_.send({MsgType::HeartbeatBatch, fleet_.heartbeats(QDateTime::currentMSecsSinceEpoch())});
-    }
+    sendHeartbeat(now);
     if (data_.ready()) {
         outbox_.schedule(false, now);
         pump();
+    }
+}
+
+void Simulator::sendHeartbeat(qint64 now)
+{
+    if (!ctrl_.ready()) {
+        return;
+    }
+    const auto generation = sessions_.currentGeneration(ChannelRole::Ctrl);
+    // 首拍与周期上报同毫秒时只发一次，新代次仍须立即发首拍。
+    if (generation == last_heartbeat_gen_ && now == last_heartbeat_ms_) {
+        return;
+    }
+    const auto utc = std::max(last_heartbeat_utc_ms_, QDateTime::currentMSecsSinceEpoch());
+    if (ctrl_.send({MsgType::HeartbeatBatch, fleet_.heartbeats(utc)})) {
+        last_heartbeat_gen_ = generation;
+        last_heartbeat_ms_ = now;
+        last_heartbeat_utc_ms_ = utc;
     }
 }
 

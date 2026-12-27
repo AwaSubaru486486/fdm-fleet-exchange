@@ -11,6 +11,20 @@ using namespace common;
 
 namespace {
 
+bool readOpeningHeartbeat(Peer &ctrl, TypedMessage &message)
+{
+    constexpr int timeoutMs = 400;
+    QElapsedTimer wait;
+    wait.start();
+    if (!ctrl.acknowledge() || !ctrl.read(message, timeoutMs)
+        || message.type != MsgType::HeartbeatBatch) {
+        return false;
+    }
+    const auto elapsedUs = wait.nsecsElapsed() / 1000;
+    qInfo() << "CTRL generation" << ctrl.hello.channel_gen << "first heartbeat (us)" << elapsedUs;
+    return elapsedUs < timeoutMs * 1000;
+}
+
 int exitCode(const QStringList &arguments)
 {
     QProcess process;
@@ -71,6 +85,74 @@ void SimulatorTests::startupAndSingleInstance()
     QVERIFY(sim.shutdown());
 }
 
+void SimulatorTests::coldStartHeartbeat()
+{
+    Loopback sim;
+    QVERIFY(sim.launch());
+    // 暂不确认 DATA，首拍不能依赖快照或下一秒的上报定时器。
+    TypedMessage message;
+    QVERIFY(readOpeningHeartbeat(sim.ctrl, message));
+    const auto first = std::get<HeartbeatBatchPayload>(message.body);
+    QVERIFY(first.real_send_utc_ms > 0);
+    QCOMPARE(first.items.size(), 1u);
+    QCOMPARE(first.items.front().device_id, 37u);
+    QCOMPARE(first.items.front().device_state, DeviceState::Idle);
+    QCOMPARE(first.items.front().last_sample_seq, 0ull);
+    QVERIFY(first.items.front().alive_flag);
+
+    QVERIFY(sim.data.acknowledge());
+    QVERIFY(sim.data.read(message));
+    QCOMPARE(message.type, MsgType::FreshSnapshot);
+    QVERIFY(sim.ctrl.read(message, 1500));
+    QCOMPARE(message.type, MsgType::HeartbeatBatch);
+    const auto &periodic = std::get<HeartbeatBatchPayload>(message.body);
+    QVERIFY(periodic.real_send_utc_ms >= first.real_send_utc_ms);
+    QVERIFY(periodic.monotonic_send_ms > first.monotonic_send_ms);
+    QCOMPARE(periodic.items.size(), 1u);
+    QVERIFY(periodic.items.front().last_sample_seq > 0);
+    QVERIFY(sim.shutdown());
+}
+
+void SimulatorTests::reconnectHeartbeat_data()
+{
+    QTest::addColumn<bool>("silent");
+    QTest::newRow("printing") << false;
+    QTest::newRow("silenced") << true;
+}
+
+void SimulatorTests::reconnectHeartbeat()
+{
+    QFETCH(bool, silent);
+    Loopback sim;
+    QVERIFY(sim.launch());
+    QVERIFY(sim.handshake());
+    const auto batch = sim.ctrl.hello.run_batch_id;
+    const auto job = request(1, CommandType::InsertJob, InsertJobCommandParams{9, 12, 20, 30000});
+    QVERIFY(sim.ctrl.send({MsgType::CmdRequest, job}));
+    TypedMessage message;
+    QVERIFY(sim.ctrl.until(MsgType::CmdAck, message));
+    QCOMPARE(std::get<CmdAckPayload>(message.body).exec_status, CommandExecStatus::Executed);
+    if (silent) {
+        QVERIFY(sim.test("SILENCE 37 1"));
+    }
+    QVERIFY(sim.test("BREAK_CHANNEL ctrl 100"));
+    QVERIFY(sim.acceptChannel());
+    QCOMPARE(sim.ctrl.hello.run_batch_id, batch);
+    QCOMPARE(sim.ctrl.hello.channel_gen, 2u);
+    QCOMPARE(sim.data.hello.channel_gen, 1u);
+    QVERIFY(readOpeningHeartbeat(sim.ctrl, message));
+    const auto &first = std::get<HeartbeatBatchPayload>(message.body);
+    if (silent) {
+        QVERIFY(first.items.empty());
+    } else {
+        QCOMPARE(first.items.size(), 1u);
+        QCOMPARE(first.items.front().device_id, 37u);
+        QCOMPARE(first.items.front().device_state, DeviceState::Printing);
+        QVERIFY(first.items.front().alive_flag);
+    }
+    QVERIFY(sim.shutdown());
+}
+
 void SimulatorTests::liveAndBackfill()
 {
     Loopback sim;
@@ -84,6 +166,8 @@ void SimulatorTests::liveAndBackfill()
     QVERIFY(sim.ctrl.acknowledge());
     QVERIFY(sim.data.acknowledge());
     TypedMessage message;
+    QVERIFY(sim.ctrl.read(message));
+    QCOMPARE(message.type, MsgType::HeartbeatBatch);
     QVERIFY(sim.data.read(message));
     QCOMPARE(message.type, MsgType::FreshSnapshot);
     const auto initial = std::get<FreshSnapshotPayload>(message.body).items.at(0);

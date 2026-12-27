@@ -40,6 +40,12 @@ void beforeCoverage();
 void snapshotAfterOutage();
 void immediateClose();
 void confirmedAbnormal();
+void dataFirst();
+void silentFirst();
+void restartFirst();
+void concurrentReads();
+void configuredOverride();
+void legacyOverride();
 int exitPeer();
 
 struct Case {
@@ -76,6 +82,12 @@ const Case cases[] = {
     {"snapshotAfterOutage", snapshotAfterOutage},
     {"immediateClose", immediateClose},
     {"confirmedAbnormal", confirmedAbnormal},
+    {"dataFirst", dataFirst},
+    {"silentFirst", silentFirst},
+    {"restartFirst", restartFirst},
+    {"concurrentReads", concurrentReads},
+    {"configuredOverride", configuredOverride},
+    {"legacyOverride", legacyOverride},
 };
 
 // 工程补充：由外层进程持有独立 Windows Job。子宿主等收到 GO 才能启动 02，

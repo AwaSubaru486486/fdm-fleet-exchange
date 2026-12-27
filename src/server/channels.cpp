@@ -274,9 +274,8 @@ void Service::selectBatch(const BatchId &batch)
         device.state.run_batch_id = batch;
         device.state.sample.device_id = config.device_id;
         device.lastBeat = clock_.elapsed();
-        device.lastBeatUtc = utcNow();
         alarms_.summarize(device.state);
-        observers.visuals.post(this, device.state);
+        publishVisual(device);
     }
 }
 
@@ -288,7 +287,7 @@ void Service::stale()
         device.gaps.clear();
         if (!device.state.data_stale) {
             device.state.data_stale = true;
-            observers.visuals.post(this, device.state);
+            publishVisual(device);
         }
     }
 }
@@ -356,26 +355,25 @@ void Service::heartbeat(const HeartbeatBatchPayload &body)
             continue;
         }
         auto &device = it->second;
-        if (!device.timeoutReported && now - device.lastBeat >= config_.offline_timeout_ms) {
-            device.coverage.timeout(device.lastBeatUtc + config_.offline_timeout_ms);
-            flushHistory(device, true);
-        } else if (!device.pendingHistory.empty()
-                   && clock_.nsecsElapsed() >= device.pendingHistory.front().deadline) {
+        checkHeartbeat(device, now);
+        if (!device.pendingHistory.empty()
+            && clock_.nsecsElapsed() >= device.pendingHistory.front().deadline) {
             // A heartbeat dispatched ahead of an overdue timer is too late.
             flushHistory(device, false);
         }
         device.lastBeat = now;
-        device.lastBeatUtc = body.real_send_utc_ms ? body.real_send_utc_ms : utcNow();
-        device.coverage.beat(item.last_sample_seq, device.lastBeatUtc);
-        flushHistory(device, false);
+        const bool becameOnline = !device.seenValidBeat || device.state.offline;
+        device.seenValidBeat = true;
         device.timeoutReported = false;
-        if (device.state.offline) {
-            device.state.offline = false;
+        device.state.offline = false;
+        device.coverage.beat(item.last_sample_seq, body.real_send_utc_ms);
+        flushHistory(device, false);
+        if (becameOnline) {
             if (rulesReady_) {
                 alarms_.communication(device.state, now, utcNow());
                 saveAlarms();
             }
-            observers.visuals.post(this, device.state);
+            publishVisual(device);
         }
     }
 }
@@ -386,17 +384,8 @@ void Service::classifyAndArchive(const Device &device, DeviceVisualState copy)
     archive(copy); // Never feed historical evidence back into observers or alarms.
 }
 
-void Service::archiveHistory(Device &device, const DeviceVisualState &original)
+bool Service::resolvePendingMatch(Device &device, const DeviceVisualState &original)
 {
-    if (!restored_) {
-        return;
-    }
-    const auto now = clock_.elapsed();
-    if (!device.timeoutReported
-        && static_cast<std::uint64_t>(now) - device.lastBeat >= config_.offline_timeout_ms) {
-        device.coverage.timeout(device.lastBeatUtc + config_.offline_timeout_ms);
-        flushHistory(device, true);
-    }
     // This queue is scoped to one batch and device. The first facts for a
     // sequence must reach the writer before a conflict can claim that key.
     auto &pending = device.pendingHistory;
@@ -405,21 +394,39 @@ void Service::archiveHistory(Device &device, const DeviceVisualState &original)
         if (sample.sample_seq != original.sample.sample_seq) {
             continue;
         }
-        if (samplesHaveSameSourceFacts(sample, original.sample)) {
-            return;
+        const bool duplicate = samplesHaveSameSourceFacts(sample, original.sample);
+        const bool immediate = original.source == SampleSource::Live && !device.awaitingFirstBeat();
+        if (duplicate && !immediate) {
+            return true;
         }
         classifyAndArchive(device, it->original);
         pending.erase(it);
-        classifyAndArchive(device, original);
+        if (!duplicate) {
+            if (immediate) {
+                archive(original);
+            } else {
+                classifyAndArchive(device, original);
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+void Service::archiveHistory(Device &device, const DeviceVisualState &original)
+{
+    if (!restored_ || resolvePendingMatch(device, original)) {
         return;
     }
-    if (!ctrl_ || ctrl_->socket->state() != QAbstractSocket::ConnectedState
-        || device.state.offline || !device.coverage.beyondOnlineEnd(original.sample.sample_seq)) {
+    const bool waitingForCoverage = ctrl_ && ctrl_->socket->state() == QAbstractSocket::ConnectedState
+        && !device.state.offline && device.coverage.beyondOnlineEnd(original.sample.sample_seq);
+    if (!device.awaitingFirstBeat() && !waitingForCoverage) {
         classifyAndArchive(device, original);
         return;
     }
     constexpr std::size_t maxPending = 512;
     constexpr int waitMs = 2500;
+    auto &pending = device.pendingHistory;
     if (pending.size() == maxPending) {
         classifyAndArchive(device, pending.front().original);
         pending.pop_front();
@@ -438,8 +445,8 @@ void Service::flushHistory(Device &device, bool all)
 {
     const auto now = clock_.nsecsElapsed();
     std::erase_if(device.pendingHistory, [&](const Device::PendingHistory &item) {
-        if (!all && now < item.deadline
-            && device.coverage.beyondOnlineEnd(item.original.sample.sample_seq)) {
+        if (!all && now < item.deadline && (device.awaitingFirstBeat()
+            || device.coverage.beyondOnlineEnd(item.original.sample.sample_seq))) {
             return false;
         }
         classifyAndArchive(device, item.original);
@@ -488,6 +495,7 @@ void Service::snapshot(const FreshSnapshotPayload &body)
     }
     for (const auto &item : result.snapshot.items) {
         Device &device = devices_.at(item.heartbeat.device_id);
+        checkHeartbeat(device, clock_.elapsed());
         auto &state = device.state;
         const auto last = numbers.lastLive[item.heartbeat.device_id];
         if (last && item.latest_sample.sample_seq > last) {
@@ -507,7 +515,7 @@ void Service::snapshot(const FreshSnapshotPayload &body)
         }
         alarms_.summarize(state);
         archiveHistory(device, state);
-        observers.visuals.post(this, state);
+        publishVisual(device);
     }
 }
 
@@ -552,18 +560,25 @@ void Service::sample(TelemetrySample row, SampleSource source)
         return;
     }
     row.recv_real_utc_ms = utcNow();
+    auto &device = found->second;
     const BatchId &batch = health.active_batch_id;
     auto &numbers = numbers_[batch];
     if (source == SampleSource::Backfill) {
+        // A gap may have crossed the CTRL timeout since the last timer tick.
+        // Close just the historical range here. Backfill never emits a live alert.
+        if (device.seenValidBeat && !device.timeoutReported
+            && static_cast<std::uint64_t>(clock_.elapsed()) - device.lastBeat >= config_.offline_timeout_ms) {
+            device.coverage.timeout(config_.offline_timeout_ms);
+            flushHistory(device, true);
+        }
         DeviceVisualState history;
         history.run_batch_id = batch;
         history.sample = row;
         history.source = source;
         numbers.job = std::max(numbers.job, row.job_id);
-        archiveHistory(found->second, history);
+        archiveHistory(device, history);
         return;
     }
-    auto &device = found->second;
     auto &state = device.state;
     if (state.data_stale || !device.liveStart || row.sample_seq < device.liveStart
         || row.process_time_ms < state.sample.process_time_ms) {
@@ -575,6 +590,7 @@ void Service::sample(TelemetrySample row, SampleSource source)
             return;
         }
     }
+    checkHeartbeat(device, clock_.elapsed());
     numbers.lastLive[row.device_id] = row.sample_seq;
     numbers.job = std::max(numbers.job, row.job_id);
     device.liveStart = row.sample_seq == UINT64_MAX ? 0 : row.sample_seq + 1;
@@ -587,8 +603,16 @@ void Service::sample(TelemetrySample row, SampleSource source)
         alarms_.sample(state);
         saveAlarms();
     }
-    archive(state);
-    observers.visuals.post(this, state);
+    if (device.awaitingFirstBeat()) {
+        archiveHistory(device, state);
+    } else if (!resolvePendingMatch(device, state)) {
+        if (!state.offline && device.coverage.beforeFirstBeat(state.sample)) {
+            classifyAndArchive(device, state);
+        } else {
+            archive(state);
+        }
+    }
+    publishVisual(device);
     consumeGaps(device);
 }
 

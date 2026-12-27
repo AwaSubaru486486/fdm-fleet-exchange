@@ -196,7 +196,8 @@ void lowFilament()
     CHECK(below.sample.progress_centi_pct > equal.sample.progress_centi_pct && below.unacknowledged_count == 1);
     CHECK(QTest::qWaitFor([&] { return s.repo->alarms(f).size() == 1; }));
     const auto alarm = s.repo->alarms(f).at(0);
-    CHECK(alarm.rule_id == 3705 && alarm.effective_threshold == 192 && alarm.phase == AlarmPhase::Active);
+    CHECK(alarm.device_id == 37 && alarm.rule_id == 5 && alarm.rule_version == 2);
+    CHECK(alarm.effective_threshold == 192 && alarm.phase == AlarmPhase::Active);
     const auto empty = s.live([](const auto &a) { return !a.filament_remaining_mg; });
     const auto &a = empty.sample;
     CHECK(a.device_state == DeviceState::Fault && a.fault_mask == faultMask(FaultBit::FilamentRunout));

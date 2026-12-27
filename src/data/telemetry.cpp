@@ -46,41 +46,40 @@ QVariantList sampleValues(const DeviceVisualState &state)
 
 DeviceVisualState readSample(const QSqlQuery &query)
 {
-    const SqlRow row(query);
+    const SqlRow row(query, columns);
     DeviceVisualState state;
-    state.run_batch_id = row.batchId();
+    state.run_batch_id = row.batchId(0);
     TelemetrySample &s = state.sample;
-    s.device_id = row.u32("device_id");
-    s.sample_seq = row.u64("sample_seq");
-    s.sample_real_utc_ms = row.u64("sample_real_utc_ms");
-    s.recv_real_utc_ms = row.u64("recv_real_utc_ms");
-    s.process_time_ms = row.u64("process_time_ms");
-    s.global_control_version = row.u32("global_control_version");
-    s.device_version = row.u32("device_version");
-    s.field_states.bits = row.u32("field_states");
-    s.hotend_temperature_centi_c = row.i32("hotend_temperature_centi_c");
-    s.bed_temperature_centi_c = row.i32("bed_temperature_centi_c");
-    s.heater_power_centi_pct = row.u16("heater_power_centi_pct");
-    s.fan_speed_centi_pct = row.u16("fan_speed_centi_pct");
-    s.feed_rate_centi_mm_s = row.u32("feed_rate_centi_mm_s");
-    s.material_flow_mg_per_min = row.u32("material_flow_mg_per_min");
-    s.current_layer = row.u32("current_layer");
-    s.total_layers = row.u32("total_layers");
-    s.progress_centi_pct = row.u16("progress_centi_pct");
-    s.remaining_time_s = row.u32("remaining_time_s");
-    s.filament_remaining_mg = row.u32("filament_remaining_mg");
-    s.filament_consumed_delta_mg = row.u32("filament_consumed_delta_mg");
-    s.job_id = row.u64("job_id");
-    s.device_state = row.enumeration("device_state", DeviceState::Offline, DeviceState::Stopping);
-    s.fault_mask = row.u32("fault_mask");
-    state.source = row.enumeration("source", SampleSource::Live, SampleSource::Snapshot);
-    state.data_stale = row.boolean("data_stale");
-    state.offline = row.boolean("offline");
-    state.active_fault_mask = row.u32("active_fault_mask");
-    state.unacknowledged_count = row.u32("unacknowledged_count");
-    state.highest_unacknowledged = row.enumeration("highest_unacknowledged",
-                                                   AlarmSeverity::Info, AlarmSeverity::Critical);
-    state.effective_rule_version = row.u32("effective_rule_version");
+    s.device_id = row.u32(1);
+    s.sample_seq = row.u64(2);
+    s.sample_real_utc_ms = row.u64(3);
+    s.recv_real_utc_ms = row.u64(4);
+    s.process_time_ms = row.u64(5);
+    s.global_control_version = row.u32(6);
+    s.device_version = row.u32(7);
+    s.field_states.bits = row.u32(8);
+    s.hotend_temperature_centi_c = row.i32(9);
+    s.bed_temperature_centi_c = row.i32(10);
+    s.heater_power_centi_pct = row.u16(11);
+    s.fan_speed_centi_pct = row.u16(12);
+    s.feed_rate_centi_mm_s = row.u32(13);
+    s.material_flow_mg_per_min = row.u32(14);
+    s.current_layer = row.u32(15);
+    s.total_layers = row.u32(16);
+    s.progress_centi_pct = row.u16(17);
+    s.remaining_time_s = row.u32(18);
+    s.filament_remaining_mg = row.u32(19);
+    s.filament_consumed_delta_mg = row.u32(20);
+    s.job_id = row.u64(21);
+    s.device_state = row.enumeration(22, DeviceState::Offline, DeviceState::Stopping);
+    s.fault_mask = row.u32(23);
+    state.source = row.enumeration(24, SampleSource::Live, SampleSource::Snapshot);
+    state.data_stale = row.boolean(25);
+    state.offline = row.boolean(26);
+    state.active_fault_mask = row.u32(27);
+    state.unacknowledged_count = row.u32(28);
+    state.highest_unacknowledged = row.enumeration(29, AlarmSeverity::Info, AlarmSeverity::Critical);
+    state.effective_rule_version = row.u32(30);
     return state;
 }
 
@@ -97,7 +96,10 @@ static QString evidenceJson(const DeviceVisualState &state)
 
 QSqlQuery historyRows(QSqlDatabase &db, const HistoryQueryFilter &filter)
 {
-    return selectRows(db, filter, selectSamples, "effective_utc_ms", sampleOrder);
+    // History, statistics and CSV all use this checked 31-column projection.
+    QSqlQuery query = selectRows(db, filter, selectSamples, "effective_utc_ms", sampleOrder);
+    verifyColumns(query, columns);
+    return query;
 }
 
 std::string store(QSqlDatabase &db, const DeviceVisualState &state)
@@ -118,6 +120,7 @@ std::string store(QSqlDatabase &db, const DeviceVisualState &state)
     {
         QSqlQuery query = execute(db, selectSamples +
             " WHERE run_batch_id = ? AND device_id = ? AND sample_seq = ?", key);
+        verifyColumns(query, columns);
         if (!nextRow(query)) {
             throw std::runtime_error("Cannot locate existing telemetry sample");
         }
@@ -221,6 +224,8 @@ bool exportCsv(QSqlDatabase &db, const HistoryQueryFilter &filter, const std::st
             return false;
         }
     }
+    // Release the WAL snapshot before flushing and publishing the output file.
+    query.finish();
     return file.commit();
 }
 

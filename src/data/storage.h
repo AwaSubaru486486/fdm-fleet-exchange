@@ -5,16 +5,19 @@
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QString>
+#include <QStringList>
 #include <QVariant>
 
 #include <span>
 
-// Private to the database thread. Only common value types cross the queue.
+// Each SQL handle stays on its owning thread. Only values cross the queues.
 namespace fdm::common::storage {
 
+void initializeReadOnly(QSqlDatabase &db, const QString &absolutePath);
 void initialize(QSqlDatabase &db, const std::string &path);
 QSqlQuery execute(QSqlDatabase &db, const QString &sql, const QVariantList &values = {});
 bool nextRow(QSqlQuery &query);
+void verifyColumns(const QSqlQuery &query, const QStringList &columns);
 QString hex(std::span<const std::uint8_t> bytes);
 QString decimal(std::uint64_t value);
 
@@ -22,30 +25,36 @@ QString decimal(std::uint64_t value);
 // Validate before narrowing so e.g. 257 cannot become a valid one-byte enum.
 class SqlRow {
 public:
-    explicit SqlRow(const QSqlQuery &query) : query_(query) {}
+    SqlRow(const QSqlQuery &query, const QStringList &columns) : query_(query), columns_(columns) {}
 
-    std::uint64_t u64(const QString &column) const;
-    std::int64_t i64(const QString &column) const;
-    std::uint32_t u32(const QString &column) const;
-    std::int32_t i32(const QString &column) const;
-    std::uint16_t u16(const QString &column) const;
-    bool boolean(const QString &column) const;
-    BatchId batchId() const;
-    CommandDigest digest() const;
-    QByteArray hexBytes(const QString &column, qsizetype expectedBytes = -1) const;
-    std::string bytes(const QString &column) const;
+    // The projection was verified once before iteration. Its labels are used
+    // only for diagnostics, never for per-row SQL field lookup.
+    std::uint64_t u64(int index) const { return u64(index, columns_.at(index)); }
+    std::int64_t i64(int index) const { return i64(index, columns_.at(index)); }
+    std::uint32_t u32(int index) const;
+    std::int32_t i32(int index) const;
+    std::uint16_t u16(int index) const;
+    bool boolean(int index) const;
+    BatchId batchId(int index) const;
+    CommandDigest digest(int index) const;
+    QByteArray hexBytes(int index) const { return hexBytes(index, columns_.at(index), -1); }
+    std::string bytes(int index) const;
 
     // The persisted enum domains in API v1.2 are contiguous.
     template<class Enum>
-    Enum enumeration(const QString &column, Enum first, Enum last) const
+    Enum enumeration(int index, Enum first, Enum last) const
     {
-        return static_cast<Enum>(bounded(column, static_cast<int>(first), static_cast<int>(last)));
+        return static_cast<Enum>(bounded(index, static_cast<int>(first), static_cast<int>(last)));
     }
 
 private:
     const QSqlQuery &query_;
-    QVariant required(const QString &column) const;
-    std::int64_t bounded(const QString &column, std::int64_t low, std::int64_t high) const;
+    const QStringList &columns_;
+    QVariant required(int index, const QString &column) const;
+    std::uint64_t u64(int index, const QString &column) const;
+    std::int64_t i64(int index, const QString &column) const;
+    QByteArray hexBytes(int index, const QString &column, qsizetype expectedBytes) const;
+    std::int64_t bounded(int index, std::int64_t low, std::int64_t high) const;
 };
 
 // The SELECT, time column and order come from fixed internal SQL. Bind all user values.

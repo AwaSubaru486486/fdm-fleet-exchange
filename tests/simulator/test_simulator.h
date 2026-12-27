@@ -31,6 +31,9 @@ private slots:
     void orderedGap();
     void drainKeepsQueuedFrames();
     void startupAndSingleInstance();
+    void coldStartHeartbeat();
+    void reconnectHeartbeat_data();
+    void reconnectHeartbeat();
     void liveAndBackfill();
     void controllerRestart();
     void lostAckAndReconciliation();

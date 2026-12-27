@@ -202,7 +202,7 @@ void initialize(QSqlDatabase &db, const std::string &path)
     if (!inMemory && !QDir().mkpath(QFileInfo(file).absolutePath())) {
         throw std::runtime_error("Cannot create SQLite parent directory");
     }
-    db.setDatabaseName(inMemory ? file : QFileInfo(file).absoluteFilePath());
+    db.setDatabaseName(inMemory ? file : QDir::cleanPath(QFileInfo(file).absoluteFilePath()));
     if (!db.open()) {
         throw sqlError("Cannot open SQLite database", db.lastError());
     }
@@ -231,6 +231,25 @@ void initialize(QSqlDatabase &db, const std::string &path)
     } catch (...) {
         db.rollback();
         throw;
+    }
+}
+
+void initializeReadOnly(QSqlDatabase &db, const QString &absolutePath)
+{
+    // The writer has already committed the schema and selected WAL. Do not
+    // create a missing file or change journal mode on this connection.
+    db.setConnectOptions("QSQLITE_OPEN_READONLY");
+    db.setDatabaseName(absolutePath);
+    if (!db.open()) {
+        throw sqlError("Cannot open SQLite read-only connection", db.lastError());
+    }
+    execute(db, "PRAGMA busy_timeout=5000");
+    execute(db, "PRAGMA query_only=ON");
+    requireSetting(db, "PRAGMA busy_timeout", 5000);
+    requireSetting(db, "PRAGMA query_only", 1);
+    QSqlQuery journal = execute(db, "PRAGMA journal_mode");
+    if (!nextRow(journal) || journal.value(0).toString() != "wal") {
+        throw std::runtime_error("SQLite read-only connection requires WAL");
     }
 }
 

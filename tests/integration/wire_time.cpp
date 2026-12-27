@@ -242,10 +242,18 @@ void exercise(bool outage)
         return !valid.empty() && valid.back().through == w.before;
     }));
     if (outage) {
+        const auto anchor = wire.last(fromSim, MsgType::HeartbeatBatch);
         c.command("SILENCE 37 1");
         CHECK(QTest::qWaitFor([&] { return s.visuals.back().offline; }, 7000));
         c.command("BREAK_CHANNEL data 20000");
-        c.command("BREAK_CHANNEL ctrl 2300");
+        // 新一代 CTRL 握手后立即发首拍。按线路上的 1× 单调时钟把重拨对齐到
+        // 采样后约 250 ms，给随后的 DATA 握手留出余量。下方仍逐帧验证实际顺序。
+        const auto beat = anchor.body<HeartbeatBatchPayload>();
+        CHECK(beat.speed_multiplier_centi == 100);
+        const auto now = qint64(beat.monotonic_send_ms) + wire.clock.elapsed() - anchor.ms;
+        const auto interval = s.config.process_sample_interval_ms;
+        const auto next = ((now + 2300 + interval - 1) / interval) * interval;
+        c.command("BREAK_CHANNEL ctrl " + QByteArray::number(next + 250 - now));
         c.command("SILENCE 37 0");
         CHECK(QTest::qWaitFor([&] { return !s.health.data_handshake_ready && !s.health.ctrl_handshake_ready; }));
         CHECK(QTest::qWaitFor([&] { return s.health.ctrl_handshake_ready && !s.visuals.back().offline; }));

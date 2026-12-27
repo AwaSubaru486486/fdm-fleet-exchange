@@ -79,8 +79,11 @@ void Service::restore()
 
     // Publish only after all reads succeeded. No partial high-water mark can
     // enable an allocation, a batch transition or a write to the repository.
-    for (const auto &rule : rules) {
-        alarms_.install(rule);
+    // Reject legacy or ambiguous overrides before an anchor or terminal
+    // repair can write anything back to the existing database.
+    if (auto error = alarms_.loadRules(rules); !error.empty()) {
+        degraded(std::move(error));
+        return;
     }
     alarms_.restore(events);
     restoreCommands(pending, all);
@@ -114,12 +117,6 @@ void Service::restore()
     }
 }
 
-static bool compatible(const AlarmRule &saved, const AlarmRule &expected)
-{
-    return saved.field == expected.field && saved.kind == expected.kind
-        && saved.trigger_below == expected.trigger_below && saved.clock == expected.clock;
-}
-
 void Service::initializeRules()
 {
     if (!restored_) {
@@ -128,14 +125,9 @@ void Service::initializeRules()
     rulesReady_ = false;
     const auto expected = initialRules(config_);
     std::vector<AlarmRule> missing;
-    for (const auto &rule : expected) {
-        const auto *saved = alarms_.find(rule);
-        if (!saved) {
-            missing.push_back(rule);
-        } else if (!compatible(*saved, rule)) {
-            degraded("初始规则结构冲突，已保留原规则");
-            return;
-        }
+    if (auto error = alarms_.planRules(expected, missing); !error.empty()) {
+        degraded(std::move(error));
+        return;
     }
     if (!missing.empty()) {
         // Only at startup, before accepting any sockets. Serialize with the
@@ -159,19 +151,9 @@ void Service::initializeRules()
             degraded("初始规则补齐失败，规则未就绪");
             return;
         }
-        AlarmBook verified;
-        for (const auto &rule : saved) {
-            verified.install(rule);
-        }
-        for (const auto &rule : expected) {
-            const auto *persisted = verified.find(rule);
-            if (!persisted || !compatible(*persisted, rule)) {
-                degraded("初始规则回读不完整或结构冲突");
-                return;
-            }
-        }
-        for (const auto &rule : saved) {
-            alarms_.install(rule);
+        if (auto error = alarms_.loadRules(saved, expected); !error.empty()) {
+            degraded(std::move(error));
+            return;
         }
     }
     rulesReady_ = true;
@@ -221,6 +203,12 @@ bool Service::start(FleetInitConfig config)
     if (!options.valid || !validateFleetInitConfig(config).ok
         || config.listen_host != kDefaultListenHost || closing_) {
         changeHealth("启动参数或设备配置无效");
+        return false;
+    }
+    // A committed edit is not visible to rule planning until its receipt
+    // runs on this thread. Leave the listener and configuration untouched.
+    if (!ruleUpdates_.empty()) {
+        changeHealth("存在未完成的规则更新，请稍后再启动");
         return false;
     }
     if (listener_->isListening()) {
@@ -427,23 +415,21 @@ void Service::updateRule(AlarmRule rule, ReceiptCallback done)
         done({ArchiveStatus::Failed, 0, "规则未就绪"});
         return;
     }
-    auto &queue = ruleUpdates_[rule.rule_id];
-    queue.push_back({rule, std::move(done)});
-    if (queue.size() == 1) {
-        saveNextRule(rule.rule_id);
+    ruleUpdates_.push_back({rule, std::move(done)});
+    if (ruleUpdates_.size() == 1) {
+        saveNextRule();
     }
 }
 
-void Service::saveNextRule(std::uint64_t id)
+void Service::saveNextRule()
 {
-    // A subsequent edit of this ID gets its version only after the writer
-    // has returned the preceding receipt and the service installed the rule.
-    auto &queue = ruleUpdates_.at(id);
-    while (!queue.empty()) {
-        auto rule = queue.front().rule;
+    // Different rule IDs can collide on one device and measurement. Prepare
+    // each edit only after the preceding receipt and successful installation.
+    while (!ruleUpdates_.empty()) {
+        auto rule = ruleUpdates_.front().rule;
         if (!alarms_.prepare(rule)) {
-            queue.front().done({ArchiveStatus::Failed, 0, "规则无效或版本已耗尽"});
-            queue.pop_front();
+            ruleUpdates_.front().done({ArchiveStatus::Failed, 0, "规则无效、冲突或版本已耗尽"});
+            ruleUpdates_.pop_front();
             continue;
         }
         save([rule](IDataRepository &repo) { return repo.saveRule(rule); },
@@ -451,14 +437,12 @@ void Service::saveNextRule(std::uint64_t id)
             if (result.status == ArchiveStatus::Committed) {
                 alarms_.install(rule);
             }
-            auto &pending = ruleUpdates_.at(rule.rule_id);
-            pending.front().done(result);
-            pending.pop_front();
-            saveNextRule(rule.rule_id);
+            ruleUpdates_.front().done(result);
+            ruleUpdates_.pop_front();
+            saveNextRule();
         });
         return;
     }
-    ruleUpdates_.erase(id);
 }
 
 void Service::acknowledge(const BatchId &batch, std::uint64_t event, ReceiptCallback done)
@@ -476,10 +460,40 @@ void Service::acknowledge(const BatchId &batch, std::uint64_t event, ReceiptCall
         if (health.active_batch_id == record.run_batch_id && device != devices_.end()) {
             auto &state = device->second.state;
             alarms_.summarize(state);
-            observers.visuals.post(this, state);
+            publishVisual(device->second);
         }
         done(result);
     });
+}
+
+void Service::publishVisual(const Device &device)
+{
+    if (device.awaitingFirstBeat()) {
+        // A complete DATA snapshot already enables sampling internally.
+        // Only the observer sees the provisional communication state.
+        auto copy = device.state;
+        copy.offline = false;
+        copy.data_stale = true;
+        observers.visuals.post(this, copy);
+        return;
+    }
+    observers.visuals.post(this, device.state);
+}
+
+void Service::checkHeartbeat(Device &device, std::uint64_t now)
+{
+    if (device.timeoutReported || now - device.lastBeat < config_.offline_timeout_ms) {
+        return;
+    }
+    device.timeoutReported = true;
+    device.state.offline = true;
+    device.coverage.timeout(config_.offline_timeout_ms);
+    flushHistory(device, true);
+    if (rulesReady_) {
+        alarms_.communication(device.state, now, utcNow());
+        saveAlarms();
+    }
+    publishVisual(device);
 }
 
 void Service::check()
@@ -517,17 +531,7 @@ void Service::check()
     }
     const std::uint64_t now = clock_.elapsed();
     for (auto &[id, device] : devices_) {
-        if (!device.timeoutReported && now - device.lastBeat >= config_.offline_timeout_ms) {
-            device.timeoutReported = true;
-            device.state.offline = true;
-            device.coverage.timeout(device.lastBeatUtc + config_.offline_timeout_ms);
-            flushHistory(device, true);
-            if (rulesReady_) {
-                alarms_.communication(device.state, now, utcNow());
-                saveAlarms();
-            }
-            observers.visuals.post(this, device.state);
-        }
+        checkHeartbeat(device, now);
     }
 }
 

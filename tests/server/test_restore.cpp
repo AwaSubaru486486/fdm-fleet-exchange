@@ -127,6 +127,66 @@ void ServerTests::ruleStructureConflict()
     QVERIFY(!f.health().can_dispatch_command);
 }
 
+void ServerTests::storedRuleConflict_data()
+{
+    QTest::addColumn<int>("mode");
+    QTest::newRow("legacy-3705") << 0;
+    QTest::newRow("override-structure") << 1;
+    QTest::newRow("duplicate-no-missing") << 2;
+    QTest::newRow("conflict-with-planned") << 3;
+}
+
+void ServerTests::storedRuleConflict()
+{
+    QFETCH(int, mode);
+    Fixture f;
+    f.config.devices[0].device_id = 37;
+    f.repo.limits = initialRules(f.config);
+    auto local = f.repo.limits[4];
+    local.device_id = 37;
+    local.threshold_value = 410000;
+    local.rule_version = 2;
+    if (mode == 0) {
+        local.rule_id = 3705;
+        local.rule_version = 1;
+        f.repo.events.push_back(oldLinkEvent()); // No restore-time rewrite on conflict.
+    } else if (mode == 1) {
+        local.trigger_below = false;
+    } else {
+        auto other = f.repo.limits[4];
+        other.rule_id = 77;
+        f.repo.limits.push_back(other);
+        if (mode == 2) {
+            f.repo.limits.push_back(local);
+        }
+        local.rule_id = 77;
+    }
+    f.repo.limits.push_back(local);
+    const auto count = f.repo.limits.size();
+    f.config.devices[0].low_filament_threshold_mg = 410000;
+    f.create();
+    if (mode != 3) {
+        QVERIFY(f.health().storage_degraded);
+    }
+    QVERIFY(f.controller->startSimulator(f.config));
+    QTRY_VERIFY(f.health().storage_degraded);
+    QVERIFY(f.health().status_summary.find("冲突") != std::string::npos);
+    if (mode == 0) {
+        QVERIFY(f.health().status_summary.find("3705") != std::string::npos);
+    }
+    QVERIFY(!f.health().can_dispatch_command);
+    QCOMPARE(f.controller->updateRule(f.repo.rules()[4]).status, ArchiveStatus::Failed);
+    f.controller->close();
+    QCOMPARE(f.repo.writes.load(), 0);
+    QCOMPARE(f.repo.limits.size(), count);
+    QCOMPARE(f.repo.limits.back().rule_id, local.rule_id);
+    QCOMPARE(f.repo.limits.back().rule_version, local.rule_version);
+    QCOMPARE(f.repo.limits.back().threshold_value, local.threshold_value);
+    if (mode == 0) {
+        QVERIFY(!f.repo.events.front().remind_anchor_unknown_after_restart);
+    }
+}
+
 void ServerTests::acknowledgementBeforeHello()
 {
     Fixture f;

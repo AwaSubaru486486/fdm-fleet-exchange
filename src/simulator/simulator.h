@@ -18,6 +18,7 @@ private:
 
     void advance();
     void tick();
+    void sendHeartbeat(qint64 now);
     void snapshot();
     void pump();
     void dataWritten(qint64 bytes);
@@ -37,6 +38,9 @@ private:
     QTimer timer_;
     QElapsedTimer clock_;
     qint64 next_report_ms_ = 1000;
+    qint64 last_heartbeat_ms_ = -1;
+    qint64 last_heartbeat_utc_ms_ = 0;
+    std::uint32_t last_heartbeat_gen_ = 0;
     Phase phase_ = Phase::Running;
     QTimer drain_limit_;
     std::uint64_t drain_started_ms_ = 0;

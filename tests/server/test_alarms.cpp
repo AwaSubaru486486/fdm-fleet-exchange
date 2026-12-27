@@ -2,6 +2,11 @@
 
 #include "alarms.h"
 
+#include <QScopeGuard>
+#include <QSqlDatabase>
+#include <QSqlQuery>
+#include <QUuid>
+#include <stdexcept>
 #include <thread>
 
 namespace fdm::server::test {
@@ -358,6 +363,276 @@ void ServerTests::concurrentRuleVersions()
     QVERIFY(f.start());
     QCOMPARE(f.controller->updateRule(fleet).status, ArchiveStatus::Failed);
     QCOMPARE(f.repo.rules().front().rule_version, 4u);
+}
+
+void ServerTests::configuredDeviceRule()
+{
+    Fixture f;
+    f.config.devices.resize(1);
+    f.config.devices[0].device_id = 37;
+    f.config.devices[0].low_filament_threshold_mg = 410000;
+    QVERIFY(f.start());
+    QCOMPARE(f.repo.rules().size(), 7u);
+    auto local = f.repo.rules().back();
+    QCOMPARE(local.rule_id, 5u);
+    QCOMPARE(local.device_id, 37u);
+    QCOMPARE(local.rule_version, 2u);
+    local.threshold_value = 420000;
+    QCOMPARE(f.controller->updateRule(local).status, ArchiveStatus::Committed);
+    QCOMPARE(f.repo.rules().back().rule_version, 3u);
+    QVERIFY(f.ctrl.connectTo(f.config.listen_port, ChannelRole::Ctrl, 1));
+    QVERIFY(f.ctrl.hello());
+    QVERIFY(f.ctrl.beat({37}, 100, 0, 1200000));
+    QVERIFY(f.data.connectTo(f.config.listen_port, ChannelRole::Data, 1));
+    QVERIFY(f.data.hello());
+    QVERIFY(f.data.snapshot({37}));
+    auto sample = reading(1, 100, 23000, 37);
+    sample.filament_remaining_mg = 415000;
+    QVERIFY(f.data.live({sample}));
+    QTRY_COMPARE(f.repo.history().size(), 2u);
+    const auto events = f.repo.alarms();
+    QCOMPARE(events.size(), 1u);
+    QCOMPARE(events.front().rule_id, 5u);
+    QCOMPARE(events.front().device_id, 37u);
+    QCOMPARE(events.front().rule_version, 3u);
+    QCOMPARE(events.front().effective_threshold, 420000);
+    QCOMPARE(events.front().phase, Phase::Active);
+    f.controller->close();
+    const int saves = f.repo.saves;
+    QVERIFY(f.start());
+    QCOMPARE(f.repo.saves.load(), saves);
+    const auto rules = f.repo.rules();
+    QCOMPARE(rules.size(), 7u);
+    QCOMPARE(rules.back().rule_id, 5u);
+    QCOMPARE(rules.back().device_id, 37u);
+    QCOMPARE(rules.back().rule_version, 3u);
+    QCOMPARE(rules.back().threshold_value, 420000);
+    QVERIFY(!f.health().storage_degraded);
+}
+
+void ServerTests::configuredRuleVersions()
+{
+    Fixture f;
+    f.repo.limits = initialRules(f.config);
+    f.repo.limits[4].rule_version = 8;
+    auto saved = f.repo.limits[4];
+    saved.device_id = 37;
+    saved.rule_version = 12;
+    f.repo.limits.push_back(saved);
+    for (auto &device : f.config.devices) {
+        device.hotend_limit_centi_c = 29000;
+        device.bed_limit_centi_c = 11000;
+        device.low_filament_threshold_mg = 410000;
+    }
+    QVERIFY(f.start());
+    const auto rules = f.repo.rules();
+    QCOMPARE(rules.size(), 15u);
+    for (std::size_t index = 7; index < rules.size(); ++index) {
+        const auto &rule = rules[index];
+        const auto id = rule.rule_id;
+        QVERIFY(id == 1 || id == 2 || id == 4 || id == 5);
+        QCOMPARE(rule.rule_version, (id == 5 ? 12u : 1u) + rule.device_id);
+    }
+
+    Fixture overflow;
+    overflow.repo.limits = initialRules(overflow.config);
+    overflow.repo.limits[4].rule_version = UINT32_MAX;
+    overflow.config.devices[0].low_filament_threshold_mg = 410000;
+    QVERIFY(overflow.start());
+    QTRY_VERIFY(overflow.health().storage_degraded);
+    QCOMPARE(overflow.repo.saves.load(), 0);
+}
+
+void ServerTests::conflictingRuleEdits()
+{
+    Fixture f;
+    f.repo.limits = initialRules(f.config);
+    auto first = f.repo.limits[4];
+    auto other = first;
+    other.rule_id = 77;
+    f.repo.limits.push_back(other); // Both IDs have a matching fleet definition.
+    QVERIFY(f.start());
+    first.device_id = other.device_id = 1;
+    auto orphan = first;
+    orphan.rule_id = 3705;
+    QCOMPARE(f.controller->updateRule(orphan).status, ArchiveStatus::Failed);
+    f.repo.blockRule = true;
+    PersistReceipt a, b;
+    std::jthread writer([&] { a = f.controller->updateRule(first); });
+    QVERIFY(f.repo.writeEntered.tryAcquire(1, 2000));
+    QSemaphore entered, finished;
+    std::jthread contender([&] {
+        entered.release();
+        b = f.controller->updateRule(other);
+        finished.release();
+    });
+    QVERIFY(entered.tryAcquire(1, 1000));
+    const bool early = finished.tryAcquire(1, 100);
+    f.repo.allowWrite.release();
+    writer.join();
+    contender.join();
+    QVERIFY(!early);
+    QCOMPARE(a.status, ArchiveStatus::Committed);
+    QCOMPARE(b.status, ArchiveStatus::Failed);
+    QCOMPARE(f.controller->updateRule(other).status, ArchiveStatus::Failed);
+    QCOMPARE(f.repo.saves.load(), 1);
+    QCOMPARE(f.repo.rules().back().rule_id, 5u);
+    QCOMPARE(f.repo.rules().back().device_id, 1u);
+}
+
+// The standalone server target has no data component. Use a file-backed
+// SQLite rule store so a new controller cannot read the old object's cache.
+class SqliteRules final : public Repository {
+    QString path_;
+
+    template<class Action>
+    auto query(Action action) const
+    {
+        const auto name = QUuid::createUuid().toString();
+        const auto cleanup = qScopeGuard([&] { QSqlDatabase::removeDatabase(name); });
+        auto db = QSqlDatabase::addDatabase("QSQLITE", name);
+        db.setDatabaseName(path_);
+        if (!db.open()) {
+            throw std::runtime_error("Cannot open test rule database");
+        }
+        QSqlQuery sql(db);
+        if (!sql.exec("CREATE TABLE IF NOT EXISTS rules (id INTEGER, device INTEGER, "
+                      "version INTEGER, threshold INTEGER, PRIMARY KEY(id, device))")) {
+            throw std::runtime_error("Cannot create test rule table");
+        }
+        return action(sql);
+    }
+
+public:
+    explicit SqliteRules(const QString &path) : path_(path) {}
+
+    PersistReceipt saveRule(const AlarmRule &rule) override
+    {
+        if (blockRule.exchange(false)) {
+            writeEntered.release();
+            if (!allowWrite.tryAcquire(1, 8000)) {
+                return {ArchiveStatus::Failed, 0, "Test barrier timed out"};
+            }
+        }
+        return query([&](QSqlQuery &sql) -> PersistReceipt {
+            sql.prepare("INSERT OR REPLACE INTO rules VALUES (?, ?, ?, ?)");
+            sql.addBindValue(qint64(rule.rule_id));
+            sql.addBindValue(rule.device_id);
+            sql.addBindValue(rule.rule_version);
+            sql.addBindValue(qint64(rule.threshold_value));
+            return {sql.exec() ? ArchiveStatus::Committed : ArchiveStatus::Failed, 0, {}};
+        });
+    }
+
+    std::vector<AlarmRule> rules() const override
+    {
+        return query([](QSqlQuery &sql) {
+            if (!sql.exec("SELECT id, device, version, threshold FROM rules ORDER BY device, id")) {
+                throw std::runtime_error("Cannot read test rule table");
+            }
+            // This test changes only the threshold of a built-in rule.
+            const auto defaults = initialRules(FleetInitConfig{});
+            std::vector<AlarmRule> result;
+            while (sql.next()) {
+                auto rule = defaults.at(sql.value(0).toUInt() - 1);
+                rule.device_id = sql.value(1).toUInt();
+                rule.rule_version = sql.value(2).toUInt();
+                rule.threshold_value = sql.value(3).toLongLong();
+                result.push_back(rule);
+            }
+            return result;
+        });
+    }
+};
+
+void ServerTests::restartDuringRuleUpdate()
+{
+    Fixture f;
+    f.config.devices.resize(1);
+    f.config.devices.front().device_id = 37;
+    f.options.instance = "exit-0";
+    // Stop a real child first. Subsequent launches use the in-process wire
+    // peer so the test can supply the exact low-material sample.
+    f.options.launch = [&f, launch = parseOptions({"test"}).launch](
+                           const QString &program, const QStringList &args, qint64 *pid) {
+        if (++f.launches == 1) {
+            return launch(program, args, pid);
+        }
+        *pid = QCoreApplication::applicationPid();
+        return true;
+    };
+    const auto path = f.directory.filePath("rules.sqlite");
+    auto repo = std::make_unique<SqliteRules>(path);
+    auto controller = makeController(*repo, f.options);
+    controller->observeHealth([&](const auto &state) {
+        std::lock_guard guard(f.lock);
+        f.healthState = state;
+    });
+    QVERIFY(controller->startSimulator(f.config));
+    QTRY_VERIFY(f.health().ctrl_handshake_ready);
+    const auto defaults = repo->rules();
+    QCOMPARE(defaults.size(), 6u);
+    auto local = defaults[4];
+    QCOMPARE(local.rule_id, 5u);
+    QCOMPARE(local.device_id, 0u);
+    QCOMPARE(local.rule_version, 1u);
+    controller->stopSimulator();
+    QTRY_VERIFY(f.health().simulator_state == State::Stopped && !f.health().ctrl_handshake_ready);
+
+    local.device_id = 37;
+    local.threshold_value = 420000;
+    repo->blockRule = true;
+    PersistReceipt receipt;
+    std::jthread edit([&] { receipt = controller->updateRule(local); });
+    QVERIFY(repo->writeEntered.tryAcquire(1, 2000));
+    f.config.devices.front().low_filament_threshold_mg = 410000;
+    QSemaphore returned;
+    bool started = false;
+    std::jthread restart([&] {
+        started = controller->startSimulator(f.config);
+        returned.release();
+    });
+    const bool prompt = returned.tryAcquire(1, 1500);
+    repo->allowWrite.release();
+    restart.join();
+    edit.join();
+    QVERIFY(prompt);
+    QVERIFY(!started);
+    QCOMPARE(f.launches.load(), 1);
+    QTRY_VERIFY(f.health().status_summary.find("存在未完成的规则更新，请稍后再启动") != std::string::npos);
+    QCOMPARE(receipt.status, ArchiveStatus::Committed);
+    QCOMPARE(repo->rules().back().threshold_value, 420000);
+    QCOMPARE(repo->rules().back().rule_version, 2u);
+
+    for (unsigned gen = 1; gen <= 2; ++gen) {
+        if (gen == 2) {
+            controller.reset();
+            repo = std::make_unique<SqliteRules>(path);
+            controller = makeController(*repo, f.options);
+        }
+        QVERIFY(controller->startSimulator(f.config));
+        const auto saved = repo->rules();
+        QCOMPARE(saved.size(), 7u);
+        QCOMPARE(saved.back().rule_id, 5u);
+        QCOMPARE(saved.back().device_id, 37u);
+        QCOMPARE(saved.back().threshold_value, 420000);
+        QCOMPARE(saved.back().rule_version, 2u);
+        QVERIFY(f.ctrl.connectTo(f.config.listen_port, ChannelRole::Ctrl, gen));
+        QVERIFY(f.ctrl.hello());
+        QVERIFY(f.ctrl.beat({37}, 100, 0, 1200000));
+        QVERIFY(f.ctrl.hello());
+        QVERIFY(f.data.connectTo(f.config.listen_port, ChannelRole::Data, gen));
+        QVERIFY(f.data.hello());
+        QVERIFY(f.data.snapshot({37}));
+        auto sample = reading(1, 500, 23000, 37);
+        sample.filament_remaining_mg = 415000;
+        QVERIFY(f.data.live({sample}));
+        QTRY_COMPARE(repo->alarms().size(), 1u);
+        const auto event = repo->alarms().front();
+        QCOMPARE(event.effective_threshold, 420000);
+        QCOMPARE(event.rule_version, 2u);
+        controller->close();
+    }
 }
 
 } // namespace fdm::server::test

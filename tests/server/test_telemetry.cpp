@@ -1,5 +1,7 @@
 #include "harness.h"
 
+#include "heartbeat_history.h"
+
 #include <set>
 
 namespace fdm::server::test {
@@ -47,6 +49,7 @@ void ServerTests::completionSources()
         QVERIFY(f.ctrl.connectTo(f.config.listen_port, ChannelRole::Ctrl, 1));
         QVERIFY(f.ctrl.hello());
         QVERIFY(f.ctrl.beat({1}, 100, 6, 1200600));
+        QVERIFY(f.ctrl.beat({2}, 100, 0, 1200000));
         QVERIFY(f.ctrl.hello());
     }
     QVERIFY(f.data.connectTo(f.config.listen_port, ChannelRole::Data, 1));
@@ -185,6 +188,278 @@ void ServerTests::backfillCoverage()
     }
 }
 
+void ServerTests::dataBeforeHeartbeat()
+{
+    Fixture f;
+    f.config.devices.resize(1);
+    QVERIFY(f.start());
+    QVERIFY(f.data.connectTo(f.config.listen_port, ChannelRole::Data, 1));
+    QVERIFY(f.data.hello());
+    QTRY_COMPARE(f.view().run_batch_id, batchA);
+    QVERIFY(!f.view().offline && f.view().data_stale);
+    QVERIFY(f.data.snapshot({1}));
+    QTRY_VERIFY(f.view().sample.recv_real_utc_ms > 0);
+    QVERIFY(!f.view().offline && f.view().data_stale);
+    QVERIFY(f.data.live({reading(1, 100, 28000)}));
+    QTRY_COMPARE(f.view().sample.sample_seq, 1u);
+    const auto received1 = f.view().sample.recv_real_utc_ms;
+    QVERIFY(!f.view().offline && f.view().data_stale);
+    QTRY_COMPARE_WITH_TIMEOUT(f.repo.alarms().size(), 1u, 1000);
+    QCOMPARE(f.repo.alarms().front().clock, AlarmClock::Process);
+    QCOMPARE(f.controller->acknowledge(batchA, 1).status, ArchiveStatus::Committed);
+    QTRY_COMPARE(f.view().unacknowledged_count, 0u);
+    QVERIFY(!f.view().offline && f.view().data_stale);
+    QVERIFY(f.data.live({reading(2, 200, 28000)}));
+    QTRY_COMPARE(f.view().sample.sample_seq, 2u);
+    const auto received2 = f.view().sample.recv_real_utc_ms;
+    QVERIFY(f.repo.history().empty());
+
+    QVERIFY(f.ctrl.connectTo(f.config.listen_port, ChannelRole::Ctrl, 1));
+    QVERIFY(f.ctrl.hello());
+    HeartbeatBatchPayload inactive;
+    inactive.items.push_back({1, DeviceState::Offline, 1, 2, 0, false});
+    QVERIFY(f.ctrl.send({MsgType::HeartbeatBatch, inactive}));
+    QVERIFY(f.ctrl.hello());
+    QVERIFY(f.repo.history().empty());
+    QVERIFY(!f.view().offline && f.view().data_stale);
+    QVERIFY(f.ctrl.beat({1}, 100, 0, 1200000));
+    QVERIFY(f.ctrl.hello());
+    QTRY_VERIFY(!f.view().offline && !f.view().data_stale);
+    QTRY_COMPARE(f.repo.history().size(), 1u); // Only sequence 0 is covered.
+    QCOMPARE(f.repo.history().front().source, SampleSource::Snapshot);
+    QVERIFY(f.ctrl.beat({1}, 100, 2, 1200250));
+    QTRY_COMPARE_WITH_TIMEOUT(f.repo.history().size(), 3u, 1000);
+    const auto rows = f.repo.history();
+    for (const auto i : {1, 2}) {
+        QCOMPARE(rows[i].source, SampleSource::Live);
+        QCOMPARE(rows[i].sample.sample_seq, static_cast<std::uint64_t>(i));
+        QCOMPARE(rows[i].sample.recv_real_utc_ms, i == 1 ? received1 : received2);
+        QVERIFY(!rows[i].offline && !rows[i].data_stale);
+    }
+    QCOMPARE(f.repo.alarms().size(), 1u);
+}
+
+void ServerTests::heartbeatBeforeData()
+{
+    Fixture f;
+    f.config.devices.resize(1);
+    QVERIFY(f.start());
+    QVERIFY(f.ctrl.connectTo(f.config.listen_port, ChannelRole::Ctrl, 1));
+    QVERIFY(f.ctrl.hello());
+    QVERIFY(f.ctrl.beat({1}, 100, 0, 1200000));
+    QVERIFY(f.ctrl.hello());
+    QTRY_VERIFY(!f.view().offline && f.view().data_stale);
+    for (unsigned gen = 1; gen <= 2; ++gen) {
+        QVERIFY(f.data.connectTo(f.config.listen_port, ChannelRole::Data, gen));
+        QVERIFY(f.data.hello());
+        QVERIFY(f.data.snapshot({1}, gen - 1));
+        QTRY_VERIFY(!f.view().offline && !f.view().data_stale);
+        QVERIFY(f.data.live({reading(gen, 0)})); // Same facts as the next reconnect snapshot.
+        QTRY_COMPARE_WITH_TIMEOUT(f.repo.history().size(), gen + 1, 1000);
+        const auto row = f.repo.history().back();
+        QCOMPARE(row.source, SampleSource::Live);
+        QCOMPARE(row.sample.sample_seq, gen);
+        QVERIFY(!row.offline && !row.data_stale);
+        f.data.socket.abort();
+        QTRY_VERIFY(f.view().data_stale && !f.view().offline);
+    }
+}
+
+void ServerTests::lateLiveAfterFirstBeat()
+{
+    Fixture f;
+    f.config.devices.resize(1);
+    QVERIFY(f.start());
+    QVERIFY(f.data.connectTo(f.config.listen_port, ChannelRole::Data, 1));
+    QVERIFY(f.data.hello());
+    QVERIFY(f.data.snapshot({1}));
+    QVERIFY(f.data.hello());
+    QVERIFY(f.ctrl.connectTo(f.config.listen_port, ChannelRole::Ctrl, 1));
+    QVERIFY(f.ctrl.hello());
+    QVERIFY(f.ctrl.beat({1}, 100, 1, 1200750));
+    QVERIFY(f.ctrl.hello()); // The first beat precedes delivery of the older sample.
+    QVERIFY(f.data.live({reading(1, 500, 28000)}));
+    QTRY_COMPARE(f.view().sample.sample_seq, 1u);
+    const auto displayed = f.view();
+    QVERIFY(!displayed.offline && !displayed.data_stale);
+    QCOMPARE(displayed.unacknowledged_count, 1u);
+    QVERIFY(f.data.live({reading(2, 1000), reading(3, 1500)}));
+    QTRY_COMPARE_WITH_TIMEOUT(f.repo.history().size(), 4u, 1000);
+    const auto rows = f.repo.history();
+    QCOMPARE(rows[1].sample.recv_real_utc_ms, displayed.sample.recv_real_utc_ms);
+    for (unsigned i = 1; i <= 3; ++i) {
+        QCOMPARE(rows[i].sample.sample_seq, i);
+        QCOMPARE(rows[i].source, SampleSource::Live);
+        QVERIFY(!rows[i].offline);
+        QCOMPARE(rows[i].data_stale, i == 1);
+    }
+    // Only intervals whose left endpoint has online evidence count.
+    const auto observed = [&](unsigned i) -> std::uint64_t {
+        return rows[i].offline || rows[i].data_stale ? 0
+            : rows[i + 1].sample.process_time_ms - rows[i].sample.process_time_ms;
+    };
+    QCOMPARE(observed(1), 0u);
+    QCOMPARE(observed(2), 500u);
+}
+
+void ServerTests::firstBeatBoundary()
+{
+    HeartbeatHistory history;
+    QVERIFY(!history.beforeFirstBeat(reading(1, 500)));
+    history.beat(2, 1200750);
+    for (unsigned i = 0; i < 130; ++i) {
+        history.timeout(500);
+        history.beat(4 + 2 * i, 1201750 + 1000 * i);
+    }
+    QVERIFY(history.beforeFirstBeat(reading(1, 1000)));
+    QVERIFY(history.beforeFirstBeat(reading(2, 749)));
+    QVERIFY(!history.beforeFirstBeat(reading(2, 750)));
+    QVERIFY(!history.beforeFirstBeat(reading(3, 1000)));
+    HeartbeatHistory undated;
+    undated.beat(1, 0);
+    QVERIFY(undated.beforeFirstBeat(reading(1, 500)));
+    QVERIFY(!undated.beforeFirstBeat(reading(2, 1000)));
+}
+
+void ServerTests::firstHeartbeatTimeout()
+{
+    Fixture f;
+    f.config.devices.resize(1);
+    f.config.heartbeat_interval_ms = 100;
+    f.config.offline_timeout_ms = 450;
+    QVERIFY(f.start());
+    QVERIFY(f.data.connectTo(f.config.listen_port, ChannelRole::Data, 1));
+    QVERIFY(f.data.hello());
+    QVERIFY(f.data.snapshot({1}));
+    QVERIFY(f.data.live({reading(1, 100)}));
+    QTRY_COMPARE(f.view().sample.sample_seq, 1u);
+    QVERIFY(!f.view().offline && f.view().data_stale);
+    QVERIFY(f.repo.history().empty());
+    QTRY_VERIFY_WITH_TIMEOUT(f.view().offline, 2000);
+    QTRY_COMPARE(f.repo.alarms().size(), 1u);
+    QCOMPARE(f.repo.alarms().front().clock, AlarmClock::Real);
+    QTRY_COMPARE(f.repo.history().size(), 2u);
+    const auto before = f.repo.history().back();
+    QVERIFY(!before.offline && before.data_stale);
+    QVERIFY(f.data.live({reading(2, 1200)}));
+    QTRY_COMPARE_WITH_TIMEOUT(f.repo.history().size(), 3u, 1000);
+    QVERIFY(f.repo.history().back().offline);
+    QVERIFY(f.ctrl.connectTo(f.config.listen_port, ChannelRole::Ctrl, 1));
+    QVERIFY(f.ctrl.hello());
+    QVERIFY(f.ctrl.beat({1}, 100, 2, 1201300));
+    QTRY_VERIFY(!f.view().offline && !f.view().data_stale);
+    QTRY_COMPARE(f.repo.alarms().front().phase, Phase::RecoveredPhysical);
+}
+
+void ServerTests::firstHeartbeatAfterRestart()
+{
+    Fixture f;
+    f.config.devices.resize(1);
+    QVERIFY(f.start());
+    QVERIFY(f.ctrl.connectTo(f.config.listen_port, ChannelRole::Ctrl, 1));
+    QVERIFY(f.ctrl.hello());
+    QVERIFY(f.ctrl.beat({1}, 100, 0, 1200000));
+    QVERIFY(f.ctrl.hello());
+    f.controller->close();
+    QVERIFY(f.start());
+    QVERIFY(f.data.connectTo(f.config.listen_port, ChannelRole::Data, 1));
+    QVERIFY(f.data.hello());
+    QVERIFY(f.data.snapshot({1}));
+    QVERIFY(f.data.live({reading(1, 100), reading(2, 200)}));
+    QTRY_COMPARE(f.view().sample.sample_seq, 2u);
+    QVERIFY(!f.view().offline && f.view().data_stale);
+    QVERIFY(f.repo.history().empty());
+    QVERIFY(f.ctrl.connectTo(f.config.listen_port, ChannelRole::Ctrl, 2));
+    QVERIFY(f.ctrl.hello());
+    QVERIFY(f.ctrl.beat({1}, 100, 2, 1200300));
+    QTRY_COMPARE_WITH_TIMEOUT(f.repo.history().size(), 3u, 1000);
+    for (const auto &row : f.repo.history()) {
+        QVERIFY(!row.offline && row.data_stale);
+    }
+    QTRY_VERIFY(!f.view().offline && !f.view().data_stale);
+}
+
+void ServerTests::firstHeartbeatDrain_data()
+{
+    QTest::addColumn<int>("mode");
+    QTest::newRow("close") << 0;
+    QTest::newRow("deadline") << 1;
+    QTest::newRow("ctrl-loss") << 2;
+    QTest::newRow("conflicting-backfill") << 3;
+    QTest::newRow("capacity") << 4;
+    QTest::newRow("conflicting-live-after-first-beat") << 5;
+}
+
+void ServerTests::firstHeartbeatDrain()
+{
+    QFETCH(int, mode);
+    Fixture f;
+    f.config.devices.resize(1);
+    QVERIFY(f.start());
+    QVERIFY(f.data.connectTo(f.config.listen_port, ChannelRole::Data, 1));
+    QVERIFY(f.data.hello());
+    QElapsedTimer elapsed;
+    elapsed.start();
+    QVERIFY(f.data.snapshot({1}));
+    QVERIFY(f.data.live({reading(1, 100)}));
+    QTRY_COMPARE(f.view().sample.sample_seq, 1u);
+    QVERIFY(f.repo.history().empty());
+    if (mode == 1) {
+        QTRY_COMPARE_WITH_TIMEOUT(f.repo.history().size(), 2u, 4000);
+        QVERIFY(elapsed.elapsed() >= 2450);
+    } else if (mode == 2) {
+        QVERIFY(f.ctrl.connectTo(f.config.listen_port, ChannelRole::Ctrl, 1));
+        QVERIFY(f.ctrl.hello());
+        f.ctrl.socket.abort();
+        QTRY_COMPARE_WITH_TIMEOUT(f.repo.history().size(), 2u, 1000);
+    } else if (mode == 3) {
+        QVERIFY(f.data.backfill({finished(1)}));
+        QTRY_COMPARE_WITH_TIMEOUT(f.repo.conflicts.load(), 1, 1000);
+        QCOMPARE(f.repo.history().front().source, SampleSource::Live);
+        QVERIFY(f.repo.tasks().empty());
+    } else if (mode == 4) {
+        for (unsigned first = 2; first < 514; first += 32) {
+            std::vector<TelemetrySample> rows;
+            for (unsigned n = first; n < first + 32; ++n) {
+                rows.push_back(reading(n, n * 100));
+            }
+            QVERIFY(f.data.live(rows));
+        }
+        QVERIFY(f.data.hello());
+        QTRY_COMPARE_WITH_TIMEOUT(f.repo.history().size(), 2u, 1500);
+        QCOMPARE(f.repo.history().back().source, SampleSource::Live);
+        QVERIFY(elapsed.elapsed() < 2500);
+    } else if (mode == 5) {
+        // The first heartbeat does not release sequence 2. Its earlier facts
+        // must precede even a steady-state Live write that is due immediately.
+        QVERIFY(f.data.backfill({reading(2, 200)}));
+        QVERIFY(f.data.hello());
+        QVERIFY(f.ctrl.connectTo(f.config.listen_port, ChannelRole::Ctrl, 1));
+        QVERIFY(f.ctrl.hello());
+        QVERIFY(f.ctrl.beat({1}, 100, 0, 1200000));
+        QVERIFY(f.ctrl.hello());
+        QTRY_COMPARE(f.repo.history().size(), 1u);
+        QVERIFY(f.data.live({finished(2)}));
+        QTRY_VERIFY_WITH_TIMEOUT(f.repo.conflicts.load() == 1 || !f.repo.tasks().empty(), 1000);
+        QVERIFY(f.repo.tasks().empty());
+        QCOMPARE(f.repo.conflicts.load(), 1);
+        QCOMPARE(f.repo.history().back().source, SampleSource::Backfill);
+        QVERIFY(samplesHaveSameSourceFacts(f.repo.history().back().sample, reading(2, 200)));
+        f.controller->close();
+        QCOMPARE(f.repo.history().size(), 3u);
+        QVERIFY(f.repo.tasks().empty());
+        return;
+    }
+    f.controller->close();
+    const auto rows = f.repo.history();
+    QCOMPARE(rows.size(), mode == 4 ? 514u : 2u);
+    for (const auto &row : rows) {
+        QVERIFY(!row.offline && row.data_stale);
+        QCOMPARE(row.source, row.sample.sample_seq ? SampleSource::Live : SampleSource::Snapshot);
+    }
+    QVERIFY(f.repo.tasks().empty());
+}
+
 void ServerTests::pendingHistory()
 {
     Fixture f;
@@ -192,6 +467,7 @@ void ServerTests::pendingHistory()
     QVERIFY(f.ctrl.connectTo(f.config.listen_port, ChannelRole::Ctrl, 1));
     QVERIFY(f.ctrl.hello());
     QVERIFY(f.ctrl.beat({1}, 1000, 80, 1208000));
+    QVERIFY(f.ctrl.beat({2}, 1000, 0, 1200000));
     QVERIFY(f.ctrl.hello());
     QVERIFY(f.data.connectTo(f.config.listen_port, ChannelRole::Data, 1));
     QVERIFY(f.data.hello());
@@ -210,7 +486,7 @@ void ServerTests::pendingHistory()
     QTRY_COMPARE(f.view().sample.sample_seq, 96u);
     QVERIFY(!f.view().offline && !f.view().data_stale);
     const auto displayed = f.view().sample.recv_real_utc_ms;
-    QTRY_COMPARE(f.repo.history().size(), 1u); // Device 2 only, no coverage to extend.
+    QTRY_COMPARE(f.repo.history().size(), 1u); // Only device 2 has coverage of its snapshot.
     QCOMPARE(f.repo.history().front().sample.device_id, 2u);
     QVERIFY(f.repo.tasks().empty());
     QTest::qWait(30);

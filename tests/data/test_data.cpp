@@ -13,6 +13,7 @@
 #include <QUuid>
 
 #include <atomic>
+#include <future>
 #include <latch>
 #include <stdexcept>
 #include <thread>
@@ -133,6 +134,11 @@ private slots:
     void backfillDuration_data();
     void backfillDuration();
     void snapshotOnlineEvidence();
+    void writesDuringExport();
+    void readAfterWrite_data();
+    void readAfterWrite();
+    void closeBothQueues_data();
+    void closeBothQueues();
 };
 
 void DataTest::driverAndRestart()
@@ -828,7 +834,9 @@ void DataTest::csvMatchesHistory()
     QVERIFY(lines[2].split(',')[11].isEmpty());
     QVERIFY(lines[2].split(',')[21].isEmpty());
     QVERIFY(!repository->exportHistory(filter, files.directory.path().toStdString()));
-    QVERIFY(!repository->exportHistory(filter, files.database.toStdString()));
+    for (const QString &suffix : QStringList {"", "-wal", "-shm", "-journal"}) {
+        QVERIFY(!repository->exportHistory(filter, (files.database + suffix).toStdString()));
+    }
     QCOMPARE(repository->history(filter).size(), 2u);
 }
 
@@ -837,6 +845,19 @@ void DataTest::concurrentReadersAndWriter()
     TestFiles files;
     auto repository = files.open();
     const IDataReadRepository &view = *repository;
+    QVERIFY(view.tasks({}).empty());
+    {
+        // Commit one terminal row in the very same SQLite statement as each
+        // sample. A mixed snapshot in statistics() would violate this equality.
+        Inspection inspection(files.database);
+        QVERIFY(inspection.db.open());
+        QSqlQuery query(inspection.db);
+        QVERIFY(query.exec(QStringLiteral(
+            "CREATE TRIGGER paired_task AFTER INSERT ON telemetry_samples BEGIN "
+            "INSERT INTO task_terminals (run_batch_id,device_id,job_id,sample_seq,cmd_id,ended_utc_ms,state) "
+            "VALUES (NEW.run_batch_id,NEW.device_id,NEW.sample_seq,NEW.sample_seq,'0',NEW.sample_real_utc_ms,%1); "
+            "END").arg(static_cast<int>(TaskTerminalState::Completed))));
+    }
     constexpr int writes = 320;
     constexpr int scans = 120;
     std::atomic<int> errors {0};
@@ -885,6 +906,7 @@ void DataTest::concurrentReadersAndWriter()
             const StatsSummary stats = view.statistics({});
             const std::uint64_t count = stats.consumed_mg / 15;
             if (count < rows.size() || count > writes || stats.consumed_mg != 15 * count
+                || stats.completed_jobs != count
                 || stats.observed_ms != (count == 0 ? 0 : 500 * (count - 1))
                 || stats.printing_ms != stats.observed_ms) {
                 ++errors;
@@ -899,6 +921,7 @@ void DataTest::concurrentReadersAndWriter()
     QCOMPARE(errors.load(), 0);
     QCOMPARE(view.history({}).size(), static_cast<std::size_t>(writes));
     QCOMPARE(view.statistics({}).consumed_mg, 15u * writes);
+    QCOMPARE(view.statistics({}).completed_jobs, static_cast<std::uint64_t>(writes));
     const auto rules = view.rules();
     QCOMPARE(rules.size(), 1u);
     QCOMPARE(rules.front().rule_version, static_cast<std::uint32_t>(writes));
@@ -1329,6 +1352,228 @@ void DataTest::snapshotOnlineEvidence()
         const auto rows = repository->history(filter);
         QCOMPARE(rows.size(), 1u);
         checkState(rows[0], original);
+    }
+}
+
+void DataTest::writesDuringExport()
+{
+    TestFiles files;
+    auto repository = files.open();
+    QCOMPARE(repository->commit(sample(1, 1)).status, ArchiveStatus::Committed);
+    Inspection inspection(files.database);
+    QVERIFY(inspection.db.open());
+    QSqlQuery probe(inspection.db);
+    // Populate a long export in one fixture statement. table_info omits the
+    // generated time column, so each clone differs only by its sequence.
+    QVERIFY(probe.exec("PRAGMA table_info(telemetry_samples)"));
+    QStringList columns;
+    QStringList values;
+    while (probe.next()) {
+        const QString column = probe.value(1).toString();
+        columns << column;
+        values << (column == "sample_seq" ? "CAST(n AS TEXT)" : column);
+    }
+    constexpr int seed = 20000;
+    const QString populate = QStringLiteral(
+        "WITH RECURSIVE seq(n) AS (VALUES(2) UNION ALL SELECT n+1 FROM seq WHERE n < %1) "
+        "INSERT INTO telemetry_samples (%2) SELECT %3 FROM telemetry_samples CROSS JOIN seq "
+        "WHERE sample_seq='1'").arg(seed).arg(columns.join(','), values.join(','));
+    QVERIFY2(probe.exec(populate), qPrintable(probe.lastError().text()));
+    QCOMPARE(probe.numRowsAffected(), seed - 1);
+
+    const QString target = files.directory.filePath("长导出.csv");
+    std::latch started(1);
+    auto exporting = std::async(std::launch::async, [&] {
+        started.count_down();
+        return repository->exportHistory({}, target.toStdString());
+    });
+    started.wait();
+    int visibleBeforePublish = seed;
+    int committed = 0;
+    for (int i = 1; i <= 128 && !QFile::exists(target); ++i) {
+        const auto receipt = repository->commit(sample(seed + i, seed + i));
+        QVERIFY2(receipt.status == ArchiveStatus::Committed, receipt.detail.c_str());
+        ++committed;
+        QVERIFY(probe.exec("SELECT COUNT(*) FROM telemetry_samples"));
+        QVERIFY(probe.next());
+        const int visible = probe.value(0).toInt();
+        probe.finish();
+        QCOMPARE(visible, seed + committed);
+        if (!QFile::exists(target)) {
+            visibleBeforePublish = visible;
+        }
+    }
+    QVERIFY(exporting.get());
+    QFile csv(target);
+    QVERIFY(csv.open(QIODevice::ReadOnly));
+    const qsizetype exported = csv.readAll().count('\n') - 1;
+    QVERIFY(exported >= seed);
+    // Subtract writes included in the CSV snapshot. Only commits after that
+    // snapshot AND independently visible before QSaveFile publishes count.
+    qInfo() << "WAL export rows" << exported << "visible before publish" << visibleBeforePublish
+            << "overlapping commits" << visibleBeforePublish - exported;
+    QVERIFY(visibleBeforePublish - exported >= 2);
+    QCOMPARE(repository->history({}).size(), static_cast<std::size_t>(seed + committed));
+    QVERIFY(probe.exec("PRAGMA wal_checkpoint(TRUNCATE)"));
+    QVERIFY(probe.next());
+    QCOMPARE(probe.value(0).toInt(), 0);
+}
+
+void DataTest::readAfterWrite_data()
+{
+    QTest::addColumn<bool>("memory");
+    QTest::newRow("file-wal") << false;
+    QTest::newRow("memory") << true;
+}
+
+void DataTest::readAfterWrite()
+{
+    QFETCH(bool, memory);
+    TestFiles files;
+    const QStringList before = QSqlDatabase::connectionNames();
+    auto repository = memory ? createDataRepository(":memory:") : files.open();
+    const IDataReadRepository &view = *repository;
+    QVERIFY(view.history({}).empty());
+    QCOMPARE(QSqlDatabase::connectionNames().size(), before.size() + (memory ? 1 : 2));
+
+    DeviceVisualState first = sample(1, 100);
+    first.sample.process_time_ms = 100;
+    QCOMPARE(repository->commit(first).status, ArchiveStatus::Committed);
+    const auto rows = view.history({});
+    QCOMPARE(rows.size(), 1u);
+    checkState(rows.front(), first);
+    DeviceVisualState next = sample(2, 200);
+    next.sample.process_time_ms = 200;
+    QCOMPARE(repository->commit(next).status, ArchiveStatus::Committed);
+    QCOMPARE(view.statistics({}).printing_ms, 100u);
+    QCOMPARE(repository->commit(next).status, ArchiveStatus::Committed);
+    next.sample.device_version++;
+    QCOMPARE(repository->commit(next).detail, std::string("conflict"));
+    QCOMPARE(view.statistics({}).consumed_mg, 30u);
+
+    AlarmRule rule;
+    rule.rule_id = high;
+    for (std::uint32_t version : {1u, 2u}) {
+        rule.rule_version = version;
+        QCOMPARE(repository->saveRule(rule).status, ArchiveStatus::Committed);
+        const auto rules = view.rules();
+        QCOMPARE(rules.size(), 1u);
+        QCOMPARE(rules.front().rule_version, version);
+    }
+    AlarmRecord alarm;
+    alarm.run_batch_id = firstBatch;
+    alarm.event_id = high;
+    alarm.rule_id = rule.rule_id;
+    for (bool acknowledge : {false, true}) {
+        alarm.acknowledged = acknowledge;
+        QCOMPARE(repository->commit(alarm).status, ArchiveStatus::Committed);
+        const auto alarms = view.alarms({});
+        QCOMPARE(alarms.size(), 1u);
+        QCOMPARE(alarms.front().acknowledged, acknowledge);
+    }
+
+    CommandDispatchRecord command;
+    command.run_batch_id = firstBatch;
+    command.request.cmd_id = large;
+    command.lifecycle = CommandLifecycle::SentPending;
+    HistoryQueryFilter pending;
+    pending.only_pending_commands = true;
+    QCOMPARE(repository->commit(command).status, ArchiveStatus::Committed);
+    QCOMPARE(view.commands(pending).size(), 1u);
+    command.lifecycle = CommandLifecycle::Concluded;
+    QCOMPARE(repository->commit(command).status, ArchiveStatus::Committed);
+    QVERIFY(view.commands(pending).empty());
+    const TaskTerminalRecord task {firstBatch, 37, high, 2, large, 200, TaskTerminalState::Completed};
+    QCOMPARE(repository->commit(task).status, ArchiveStatus::Committed);
+    QCOMPARE(view.tasks({}).size(), 1u);
+    QCOMPARE(view.statistics({}).completed_jobs, 1u);
+
+    const QString path = files.directory.filePath("写后立即导出.csv");
+    QVERIFY(view.exportHistory({}, path.toStdString()));
+    QFile csv(path);
+    QVERIFY(csv.open(QIODevice::ReadOnly));
+    QCOMPARE(csv.readAll().count('\n'), 3);
+    repository->close();
+    QCOMPARE(QSqlDatabase::connectionNames(), before);
+    expectReadFailures(view);
+    QVERIFY(!view.exportHistory({}, path.toStdString()));
+    QCOMPARE(repository->saveRule(rule).status, ArchiveStatus::Failed);
+}
+
+void DataTest::closeBothQueues_data()
+{
+    QTest::addColumn<bool>("invalid");
+    QTest::newRow("file-wal") << false;
+    QTest::newRow("open-error") << true;
+}
+
+void DataTest::closeBothQueues()
+{
+    QFETCH(bool, invalid);
+    TestFiles files;
+    const QStringList before = QSqlDatabase::connectionNames();
+    const auto path = (invalid ? files.directory.path() : files.database).toStdString();
+    auto repository = createDataRepository(path);
+    if (!invalid) {
+        QCOMPARE(repository->commit(sample(1, 1)).status, ArchiveStatus::Committed);
+    }
+    constexpr int pairs = 6;
+    std::latch ready(2 * pairs);
+    std::atomic<int> errors {0};
+    std::atomic<int> committed {0};
+    std::vector<std::thread> callers;
+    for (int i = 0; i < pairs; ++i) {
+        callers.emplace_back([&, i] {
+            ready.count_down();
+            try {
+                const auto receipt = repository->commit(sample(i + 2, i + 2));
+                if (receipt.status == ArchiveStatus::Committed && !invalid) {
+                    ++committed;
+                } else if (receipt.status != ArchiveStatus::Failed || receipt.detail.empty()
+                           || (!invalid && receipt.detail.find("closed") == std::string::npos)) {
+                    ++errors;
+                }
+            } catch (...) {
+                ++errors;
+            }
+        });
+        callers.emplace_back([&, i] {
+            ready.count_down();
+            try {
+                const bool found = i % 2 == 0 ? !repository->history({}).empty()
+                                              : repository->statistics({}).consumed_mg >= 15;
+                if (invalid || !found) {
+                    ++errors;
+                }
+            } catch (const std::runtime_error &error) {
+                const std::string message = error.what();
+                if (message.empty() || (!invalid && message.find("closed") == std::string::npos)) {
+                    ++errors;
+                }
+            } catch (...) {
+                ++errors;
+            }
+        });
+    }
+    ready.wait();
+    std::thread otherCloser([&] { repository->close(); });
+    repository->close();
+    otherCloser.join();
+    for (auto &caller : callers) {
+        caller.join();
+    }
+    QCOMPARE(errors.load(), 0);
+    QCOMPARE(QSqlDatabase::connectionNames(), before);
+    expectReadFailures(*repository);
+    QCOMPARE(repository->commit(sample(20, 20)).status, ArchiveStatus::Failed);
+    if (!invalid) {
+        repository = files.open();
+        QCOMPARE(repository->history({}).size(), static_cast<std::size_t>(1 + committed.load()));
+    } else {
+        // Close immediately, even if the writer has not published its open error yet.
+        repository = createDataRepository(path);
+        repository->close();
+        QCOMPARE(QSqlDatabase::connectionNames(), before);
     }
 }
 

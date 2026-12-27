@@ -272,3 +272,142 @@ B13 的第一帧含 21–82，末点 82 首收为 Snapshot。第二帧是合法�
 | `src/integration/tests/wave1-iozaXX/silence-设备 37/history.sqlite` | `7e8d94b0399becc5527309fc4f8db3e43109b56e1038ddef4d6ab6b4077162cc` |
 | `src/integration/tests/wave1-iozaXX/snapshotAfterOutage-设备 37/history.sqlite` | `56400bd97f6f37c300462d2958702d5d950328e26b760c37022e4b153984bd27` |
 | `src/integration/tests/wave1-iozaXX/unknownTime-设备 37/history.sqlite` | `41f7617256a64e553f1227064ffc8b5987ed5b30cd87e9052ae555fbb83b8ecb` |
+
+## T07-INT-W1-004 第 4 轮 I8 无头集成回归
+
+2026-12-26【代理自测】。起点 `13e8f3dde9df3338923dc91ece022e43bebab078`，基于 L7 `5d042e1` 合入
+02 `2bd3d08`、03 `1737b4a`、04 `6ae6fbc` 与 `779f57f`。
+测试入口 `tests/integration/main.cpp` 的 Git blob 为 `907c46108ba0a2ff74fd4a5f17afa9cf37411219`。
+本轮只改集成测试，I4、I5、I6 原文逐字节保留，旧索引 80 对原件和副本校验相符。M1 仍待 05 实显查回。
+
+### I8 构建与复现
+
+- 全新空目录 `build/int-w1-i8-mingw-qt612/`，Qt 6.12.0、MinGW GCC 13.1.0、Ninja。仅在工具进程设置 PATH。
+  启用 COMMON、SIMULATOR、SERVER、DATA、INTEGRATION、TESTS，关闭 CLIENT、EXTENSIONS、SMOKE_SHELL、REQUIRE_CONSOLE_APP。
+  配置与并行构建 41.876 s，95/95 步，0 警告。Ninja 命令核验 21 个手写集成编译单元均有
+  `-Wall -Wextra -Wpedantic`，其中本轮新增或修改 11 个。
+- 在构建目录运行 `ctest -N` 和 `ctest --no-tests=error --output-on-failure -V --stop-on-failure -O i8-ctest-V.log`。
+  进程内设 `QT_FORCE_STDERR_LOGGING=1`、`QT_LOGGING_TO_CONSOLE=1`。下列行号均指向上述原始详细日志，另有注明的除外。
+  单例可执行 `src/integration/tests/fdm_integration_tests.exe dataFirst`，按用例名替换末尾参数。
+- 保留原 28 个宿主和顺序，新增 6 个，整套串行时限从 600 s 调至 750 s。单宿主 60 s 及业务边界断言保持不变。
+  33 例使用真实 02，沿用的 `confirmedAbnormal` 运行 CTRL 测试子进程。6 个新用例全用真实模拟器、03 控制器和 04 文件库。
+
+| 根 CTest | 日志行号 | 通过项 | 用时 |
+| --- | --- | --- | --- |
+| `fdm_simulator_unit` | 21–145 | 30 | 24.39 s |
+| `fdm_server_unit` | 150–273 | 85 | 64.83 s |
+| `fdm_data_unit` | 278–351 | 52 | 47.89 s |
+| `fdm_integration_wave1` | 356–1374 | 34/34 宿主 | 260.48 s |
+| `fdm_common_contracts` | 1379–1421 | 28 | 0.41 s |
+| 根汇总 | 1423–1425 | 5/5，100% | 398.03 s |
+
+四个 QtTest 套件均为 0 失败、0 跳过。34 个独立 Windows Job 都报告退出码 0、残留 0。根测试结束后系统中
+`fdm_simulator.exe` 进程数为 0。
+
+### I8 既有用例及适配核对
+
+| 用例 1–7 | 用例 8–14 | 用例 15–21 | 用例 22–28 |
+| --- | --- | --- | --- |
+| `roundTrip` 365–390 | `failedIntent` 660–678 | `boundIdentity` 877–914 | `exclusiveRestore` 1066–1102 |
+| `motionAndExport` 391–453 | `recovery` 679–713 | `backfillCompletion` 915–943 | `firstOverrides` 1103–1124 |
+| `alarmsAndRules` 454–494 | `invalidNotices` 714–751 | `shutdownTail` 944–964 | `interruptedStart` 1125–1143 |
+| `resume` 495–539 | `overflowGap` 752–777 | `lowFilament` 965–983 | `beforeCoverage` 1144–1168 |
+| `silence` 540–576 | `readFailure` 778–806 | `onlineTime` 984–1007 | `snapshotAfterOutage` 1169–1199 |
+| `halfOpen` 577–615 | `partialRules` 807–857 | `offlineTime` 1008–1036 | `immediateClose` 1200–1213 |
+| `reconcile` 616–659 | `observerBarrier` 858–876 | `unknownTime` 1037–1065 | `confirmedAbnormal` 1214–1220 |
+
+- 规则按 `(rule_id, device_id)` 唯一取值。837、847 行的两次重开均查到 6 个全场键及 `(5,37) v2`，阈值 410000 mg，
+  `(1,0)` 保留 31500/v12。981 行的低料边界为 192 mg 等值不报，74 mg 报警一次。查库确认规则为 `(5,37) v2`。
+- 1005、1034、1063 行复跑在线、离线、未知三组补录。1165–1166、1196–1197 行保留快照重叠键和独立复算。
+  CTRL 新代次握手后立即发首拍，按实际 1× 心跳单调时钟对齐重拨。在线 n=72 的两侧 1000 ms 计入，打印/观察为
+  19000/20000 ms。离线 n=12 的两侧 1900 ms 排除，打印/观察为 1900/2850 ms。两组线路与数据库均一致。
+
+### W2-B01 首拍与通信边界
+
+探针按 TCP 连接旁读原始帧，仅在指定竞态用例中暂缓 CTRL 字节转发，保持内容、顺序和代次。冷启先以真实有效心跳、
+Live 采样、连续序号和工艺时刻计算时长，再核对 SQLite。序号 0 为未采样快照，不作区间左端。
+
+| 用例 | 关键行 | 实测 |
+| --- | --- | --- |
+| `motionAndExport` | 449–451 | 首拍 n=0，22 拍、316 次显示回调，误显离线 0。n=1、2 均为 Live、在线且新鲜。313 行含 1 个初始快照和 312 个 Live，CSV 不计表头共 313 行、31 列逐字段一致。首末 Live 工艺时刻为 500 和 156000 ms，线路期望与库内 observed_ms 均为 155500，漏算 0 ms。打印时长均为 103500 ms。 |
+| `dataFirst` | 1234–1235 | DATA 末点 n=2 于 1128 ms 到达，1160 ms 放行首拍。放行前仅显示待确认，历史为 0 行。放行后保留最早接收时间，重开 n=1、2 仍为在线 Live，观察时长 1500/1500 ms。 |
+| `silentFirst` | 1257 | 放行 CTRL 握手确认前静默设备，连续 5 个心跳包不含该机。超时门槛 5000 ms，观察到离线为 5924 ms。此前 n=1、2 保留 offline=0、data_stale=1，观察时长 0。超时后 n=12 归档离线，复联后原通信告警物理恢复。 |
+| `restartFirst` | 1283 | 主控重开续接 PID 42024，快照 n=5，复联首拍 n=6 比 n=6 采样晚 47 ms。n=3–6 保留 offline=0、data_stale=1，这段观察时长 0。后续 n=8 在线。 |
+
+根单测旁证见 55、60、65 行的冷启和重连首拍，以及 242–245 行的双通道顺序、首拍超时和重启。
+
+### W2-B02 文件库并发长读和提交可见性
+
+`concurrentReads` 在真实 WAL 文件库用 37 号机采样构造独立历史批次。每次先启动长读，再插入跟踪点，随后通过
+03 下达真实命令。长读结果未包含跟踪点，证明快照先于发令。Committed 返回后用同文件的另一 04 公共读口立即查询一次，
+确认读到对应命令及参数摘要时长读尚未结束。原仓库读口也查回同一条命令，两次真实回执均为 Executed。
+下表后三列为同一轮计时起点的相对时刻，单位为微秒。
+
+| 日志行 | 长读 | 快照行数 / 后插序号 | 命令及 dispatch 用时 | 提交返回 | 独立读口已查回 | 长读结束 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1296 | exportHistory | 20000 / 20001 | 37 号机插单 1，446 µs | 24841 | 25030 | 229683 |
+| 1299 | statistics | 20001 / 20002 | 全场调速 2，691 µs | 27120 | 27279 | 62972 |
+
+预跑时曾用单机过滤器查全场命令。已核实设备号 0 的调速命令原本已提交，测试改为查当前批次并逐条核对目标设备。
+最终 CSV 快照含 n=1–20000，文件库历史批次含 20002 行。数据套件另见 341–343 行。
+
+### W2-B03 规则覆盖和旧库保护
+
+- `configuredOverride` 第 1336 行。37 号机超温覆盖 275.00 ℃，低料键 `(5,37)` 从配置的 1999900 mg/v2 改为
+  1999999 mg/v3。实测余料 1999795 mg，同时低于两道阈值。重开主控续接同一进程和批次，再次采样后仍仅事件 1 活跃，重复 0。
+- `legacyOverride` 第 1368 行。在本例关闭的隔离库中，将真实采样触发的逐机规则和事件预置为 `(3705,37) v1`。
+  主控报告逐机规则冲突并降级，发令 NotSent，更新返回规则未就绪。未补写 `(5,37)`，原规则、事件、命令和采样共 14 行逐列一致。
+  主控单测另见 255 行。
+
+### I8 原始字节 SHA-256
+
+以下路径相对于本轮构建目录，原始数据位于 `src/integration/tests/wave1-dmTqTI/`。校验副本位于 `evidence-dmTqTI/`，
+保持同一相对路径。共 42 对文件，包括 6 份日志、34 份 SQLite 和 2 份 CSV，全部按原始字节逐对校验。
+
+`i8-db-check.log` 第 45 行汇总全部 34 份文件库的只读 `PRAGMA quick_check`，失败 0，检查前后哈希变化 0。
+第 6 行复核长读与命令，第 8、20、22、31 行复核规则和事件，第 11、24–25、36、42 行复核首拍、CSV 和通信状态。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| `i8-configure.log` | `36ce53ac289dfcd30e09ee3d14c2232f1c39269439858479214d22d69e0964f4` |
+| `i8-build.log` | `207ffccb6c300838ed164e22b742d20f02e42a3e3613828bc29ddf3e8585fc49` |
+| `i8-ctest-N.log` | `ca2c0ad003763c28cae22e4edfb048e58d7e04119a35534c7cc26c1471313c10` |
+| `i8-ctest-V.log` | `f86ee81f5d8cb791a68f80ad0acf4d2559ed224a6c9c4a5300d5210d37ca18df` |
+| `Testing/Temporary/LastTest.log` | `911f6b36d11ac07f0ae16baad6dc85b1b221ee3039e4c9d55fd9ce47dd2afb2d` |
+| `i8-db-check.log` | `6da118c0ee9e8ad1d17899232aaf0205298d895946ab474e4f9be6237f04e2df` |
+| `src/integration/tests/wave1-dmTqTI/alarmsAndRules-设备 37/history.sqlite` | `97e8d54f8a7255106f66cf1b213c4a4d7b558d21310b1c2bfedc3d0d526dddda` |
+| `src/integration/tests/wave1-dmTqTI/backfillCompletion-设备 37/history.sqlite` | `97e8d54f8a7255106f66cf1b213c4a4d7b558d21310b1c2bfedc3d0d526dddda` |
+| `src/integration/tests/wave1-dmTqTI/beforeCoverage-设备 37/history.sqlite` | `97e8d54f8a7255106f66cf1b213c4a4d7b558d21310b1c2bfedc3d0d526dddda` |
+| `src/integration/tests/wave1-dmTqTI/boundIdentity-设备 37/history.sqlite` | `97e8d54f8a7255106f66cf1b213c4a4d7b558d21310b1c2bfedc3d0d526dddda` |
+| `src/integration/tests/wave1-dmTqTI/concurrentReads-设备 37/history.sqlite` | `3beae9d880be9fba06d977bffc9186b703bbb7c240dcec9e79b313254885da33` |
+| `src/integration/tests/wave1-dmTqTI/concurrentReads-设备 37/长读快照.csv` | `4516a38ce1598aa40c2d1dff591ddb654591c33ae444a6618e3d6620142529ce` |
+| `src/integration/tests/wave1-dmTqTI/configuredOverride-设备 37/history.sqlite` | `97e8d54f8a7255106f66cf1b213c4a4d7b558d21310b1c2bfedc3d0d526dddda` |
+| `src/integration/tests/wave1-dmTqTI/confirmedAbnormal-设备 37/history.sqlite` | `97e8d54f8a7255106f66cf1b213c4a4d7b558d21310b1c2bfedc3d0d526dddda` |
+| `src/integration/tests/wave1-dmTqTI/dataFirst-设备 37/history.sqlite` | `97e8d54f8a7255106f66cf1b213c4a4d7b558d21310b1c2bfedc3d0d526dddda` |
+| `src/integration/tests/wave1-dmTqTI/exclusiveRestore-设备 37/history.sqlite` | `97e8d54f8a7255106f66cf1b213c4a4d7b558d21310b1c2bfedc3d0d526dddda` |
+| `src/integration/tests/wave1-dmTqTI/failedIntent-设备 37/history.sqlite` | `97e8d54f8a7255106f66cf1b213c4a4d7b558d21310b1c2bfedc3d0d526dddda` |
+| `src/integration/tests/wave1-dmTqTI/firstOverrides-设备 37/history.sqlite` | `97e8d54f8a7255106f66cf1b213c4a4d7b558d21310b1c2bfedc3d0d526dddda` |
+| `src/integration/tests/wave1-dmTqTI/halfOpen-设备 37/history.sqlite` | `97e8d54f8a7255106f66cf1b213c4a4d7b558d21310b1c2bfedc3d0d526dddda` |
+| `src/integration/tests/wave1-dmTqTI/immediateClose-设备 37/history.sqlite` | `97e8d54f8a7255106f66cf1b213c4a4d7b558d21310b1c2bfedc3d0d526dddda` |
+| `src/integration/tests/wave1-dmTqTI/interruptedStart-设备 37/history.sqlite` | `97e8d54f8a7255106f66cf1b213c4a4d7b558d21310b1c2bfedc3d0d526dddda` |
+| `src/integration/tests/wave1-dmTqTI/invalidNotices-设备 37/history.sqlite` | `97e8d54f8a7255106f66cf1b213c4a4d7b558d21310b1c2bfedc3d0d526dddda` |
+| `src/integration/tests/wave1-dmTqTI/legacyOverride-设备 37/history.sqlite` | `9921ce13a903edeea60b840a21e7e6b2c3f5d89fab85392c5a843bc7ae0175dd` |
+| `src/integration/tests/wave1-dmTqTI/lowFilament-设备 37/history.sqlite` | `97e8d54f8a7255106f66cf1b213c4a4d7b558d21310b1c2bfedc3d0d526dddda` |
+| `src/integration/tests/wave1-dmTqTI/motionAndExport-设备 37/history.sqlite` | `056e7c6b723465137da3df56cc60e7fb0c3952a21ab2b2a09b0033743741954e` |
+| `src/integration/tests/wave1-dmTqTI/motionAndExport-设备 37/设备 37 采样明细.csv` | `bff3f890c8d6f3abdf1962d23186a1cc3facb44f17b93a606e2f3682629542d5` |
+| `src/integration/tests/wave1-dmTqTI/observerBarrier-设备 37/history.sqlite` | `97e8d54f8a7255106f66cf1b213c4a4d7b558d21310b1c2bfedc3d0d526dddda` |
+| `src/integration/tests/wave1-dmTqTI/offlineTime-设备 37/history.sqlite` | `97e8d54f8a7255106f66cf1b213c4a4d7b558d21310b1c2bfedc3d0d526dddda` |
+| `src/integration/tests/wave1-dmTqTI/onlineTime-设备 37/history.sqlite` | `97e8d54f8a7255106f66cf1b213c4a4d7b558d21310b1c2bfedc3d0d526dddda` |
+| `src/integration/tests/wave1-dmTqTI/overflowGap-设备 37/history.sqlite` | `a300e9ba4e929f9f3bac8be878cf4f2093e498b7f05c7ae2da43cc79f3dd8ee6` |
+| `src/integration/tests/wave1-dmTqTI/partialRules-设备 37/history.sqlite` | `5dbd766406bd7c1e5723812a725606985a0ba330ffa97c811727e0c64d3becda` |
+| `src/integration/tests/wave1-dmTqTI/readFailure-设备 37/history.sqlite` | `70cceb7bbad4e22471fd42d233f4ca0b2675569049f97087ce32ae717ed7d693` |
+| `src/integration/tests/wave1-dmTqTI/reconcile-设备 37/history.sqlite` | `97e8d54f8a7255106f66cf1b213c4a4d7b558d21310b1c2bfedc3d0d526dddda` |
+| `src/integration/tests/wave1-dmTqTI/recovery-设备 37/history.sqlite` | `97e8d54f8a7255106f66cf1b213c4a4d7b558d21310b1c2bfedc3d0d526dddda` |
+| `src/integration/tests/wave1-dmTqTI/restartFirst-设备 37/history.sqlite` | `97e8d54f8a7255106f66cf1b213c4a4d7b558d21310b1c2bfedc3d0d526dddda` |
+| `src/integration/tests/wave1-dmTqTI/resume-设备 37/history.sqlite` | `97e8d54f8a7255106f66cf1b213c4a4d7b558d21310b1c2bfedc3d0d526dddda` |
+| `src/integration/tests/wave1-dmTqTI/roundTrip-设备 37/history.sqlite` | `97e8d54f8a7255106f66cf1b213c4a4d7b558d21310b1c2bfedc3d0d526dddda` |
+| `src/integration/tests/wave1-dmTqTI/shutdownTail-设备 37/history.sqlite` | `97e8d54f8a7255106f66cf1b213c4a4d7b558d21310b1c2bfedc3d0d526dddda` |
+| `src/integration/tests/wave1-dmTqTI/silence-设备 37/history.sqlite` | `f15f910e625f7a5aea3cd965b232ea5de75274ad39a1837c126f4ed352ebf9ca` |
+| `src/integration/tests/wave1-dmTqTI/silentFirst-设备 37/history.sqlite` | `97e8d54f8a7255106f66cf1b213c4a4d7b558d21310b1c2bfedc3d0d526dddda` |
+| `src/integration/tests/wave1-dmTqTI/snapshotAfterOutage-设备 37/history.sqlite` | `97e8d54f8a7255106f66cf1b213c4a4d7b558d21310b1c2bfedc3d0d526dddda` |
+| `src/integration/tests/wave1-dmTqTI/unknownTime-设备 37/history.sqlite` | `97e8d54f8a7255106f66cf1b213c4a4d7b558d21310b1c2bfedc3d0d526dddda` |

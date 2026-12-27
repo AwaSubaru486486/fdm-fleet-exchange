@@ -111,7 +111,8 @@ int runPeer(const QStringList &args)
                 continue;
             }
             if (tail && !dropped) {
-                if (!data.connectTo(port, ChannelRole::Data, 1, batch)
+                if (!peer.beat({1, 2}, 100, 0, 1200000) || !peer.hello()
+                    || !data.connectTo(port, ChannelRole::Data, 1, batch)
                     || !data.hello() || !data.snapshot()) {
                     return 4;
                 }

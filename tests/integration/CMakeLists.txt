@@ -20,11 +20,12 @@ add_executable(fdm_integration_tests
     exclusive.cpp
     confirmed_exit.cpp
     wire_time.cpp
+    first_beat.cpp
 )
 target_compile_definitions(fdm_integration_tests PRIVATE FDM_SIMULATOR_EXE="$<TARGET_FILE:fdm_simulator>")
 target_link_libraries(fdm_integration_tests PRIVATE fdm_integration_support Qt6::Test)
 add_dependencies(fdm_integration_tests fdm_simulator)
 
 add_test(NAME fdm_integration_wave1 COMMAND fdm_integration_tests)
-# 隔离宿主串行执行，单个宿主仍由 main.cpp 的 60 s 上限独立约束。
-set_tests_properties(fdm_integration_wave1 PROPERTIES TIMEOUT 600)
+# 由 28 增至 34 个串行宿主，按用例数扩展整套时限。单例仍由 main.cpp 限制为 60 s。
+set_tests_properties(fdm_integration_wave1 PROPERTIES TIMEOUT 750)

@@ -1,4 +1,4 @@
-#include "session.h"
+#include "rules.h"
 
 #include <algorithm>
 
@@ -26,21 +26,12 @@ static AlarmRecord event(Session &s, std::uint64_t rule, size_t count, AlarmPhas
     return r;
 }
 
-static AlarmRule ruleById(Session &s, std::uint64_t id)
-{
-    const auto rules = s.repo->rules();
-    const auto it = std::find_if(rules.begin(), rules.end(),
-                                 [id](const AlarmRule &rule) { return rule.rule_id == id; });
-    CHECK(it != rules.end());
-    return *it;
-}
-
 static AlarmRule changeLimit(Session &s, std::uint64_t id, std::int64_t threshold)
 {
-    auto rule = ruleById(s, id);
+    auto rule = ruleFor(s.repo->rules(), id);
     rule.threshold_value = threshold;
     CHECK(s.controller->updateRule(rule).status == ArchiveStatus::Committed);
-    const auto saved = ruleById(s, id);
+    const auto saved = ruleFor(s.repo->rules(), id);
     CHECK(saved.threshold_value == threshold && saved.rule_version == rule.rule_version + 1);
     log("updateRule id=%1 version=%2 threshold=%3 below=%4 committed=1", id,
         saved.rule_version, threshold, int(saved.trigger_below));
@@ -142,7 +133,7 @@ void resume()
     s.start();
     CHECK(s.process.pid == pid && s.process.creation == creation && s.process.alive());
     CHECK(s.health.active_batch_id == filter.run_batch_id);
-    const auto restored = ruleById(s, 1);
+    const auto restored = ruleFor(s.repo->rules(), 1);
     CHECK(restored.rule_version == saved.rule_version && restored.threshold_value == 27000);
     const auto current = event(s, 1, 1, AlarmPhase::Active);
     CHECK(current.event_id == old.event_id && current.raised_utc_ms == old.raised_utc_ms);
@@ -195,7 +186,7 @@ void firstOverrides()
     hotAt(1000);
     CHECK(alarms(s, 2).empty());
     for (const auto id : {1, 2}) {
-        auto rule = ruleById(s, id);
+        auto rule = ruleFor(s.repo->rules(), id);
         CHECK(!rule.device_id && rule.rule_version == 1 && rule.threshold_value == 26500);
         CHECK(id == 1 || (rule.kind == AlarmRuleKind::Sustained && rule.duration_ms == 3000));
         rule.device_id = 37;
@@ -235,6 +226,64 @@ void firstOverrides()
         "event=%1 InvalidatedByRuleChange=1 RecoveredPhysical=0 sustained_limit=27500 "
         "fleet_start_ms=%2 override_start_ms=%3 raised_ms=%4 new_window_ms=3000",
         active.event_id, first.process_time_ms, start.process_time_ms, end.process_time_ms);
+}
+
+void configuredOverride()
+{
+    Session s;
+    auto &device = s.config.devices.front();
+    device.hotend_limit_centi_c = 27500;
+    device.low_filament_threshold_mg = 1999900;
+    s.start();
+    const auto f = s.filter();
+    const auto pid = s.process.pid;
+    const auto checkRules = [&](unsigned version, int threshold) {
+        const auto rules = s.repo->rules();
+        CHECK(rules.size() == 9);
+        for (const auto id : {1, 2, 5}) {
+            const auto global = ruleFor(rules, id);
+            const auto local = ruleFor(rules, id, 37);
+            CHECK(global.rule_version == 1 && global.threshold_value == (id == 5 ? 500000 : 26500));
+            CHECK(local.rule_version == (id == 5 ? version : 2u));
+            CHECK(local.threshold_value == (id == 5 ? threshold : 27500));
+        }
+    };
+    checkRules(2, 1999900);
+    auto low = ruleFor(s.repo->rules(), 5, 37);
+    CHECK(low.trigger_below && low.field == TelemetryFieldIndex::RemainingFilament);
+    low.threshold_value = 1999999;
+    CHECK(s.controller->updateRule(low).status == ArchiveStatus::Committed);
+    checkRules(3, 1999999);
+    CHECK(s.repo->alarms(f).empty());
+    const auto job = jobId(s.execute(insertJob()));
+    // 同时低于旧阈值与新阈值，若两个逐机规则都在运行，此处会产生两条事件。
+    const auto below = s.live([&](const auto &a) {
+        return a.job_id == job && a.filament_remaining_mg < 1999900 && a.filament_remaining_mg > 500000;
+    });
+    const auto first = event(s, 5, 1, AlarmPhase::Active);
+    CHECK(first.rule_version == 3 && first.effective_threshold == 1999999 && !first.acknowledged);
+    CHECK(below.unacknowledged_count == 1 && s.repo->alarms(f).size() == 1);
+    s.close();
+    CHECK(s.process.alive());
+    s.start();
+    CHECK(s.process.pid == pid && s.health.active_batch_id == f.run_batch_id);
+    checkRules(3, 1999999);
+    const auto later = s.live([&](const auto &a) {
+        return a.job_id == job && a.sample_seq > below.sample.sample_seq && a.filament_remaining_mg < 1999900;
+    });
+    CHECK(later.unacknowledged_count == 1);
+    s.stop();
+    s.close();
+    auto db = createDataRepository(s.database.toStdString());
+    const auto all = db->alarms({});
+    CHECK(all.size() == 1 && all.front().phase == AlarmPhase::Active && !all.front().acknowledged);
+    CHECK(all.front().event_id == first.event_id && all.front().raised_utc_ms == first.raised_utc_ms);
+    CHECK(all.front().device_id == 37 && all.front().rule_id == 5 && all.front().rule_version == 3);
+    CHECK(all.front().effective_threshold == 1999999 && ruleFor(db->rules(), 5, 37).rule_version == 3);
+    db->close();
+    log("W2-B03 new_db key=(5,37) threshold=1999900/v2->1999999/v3 hot=27500/v2 "
+        "below_mg=%1 same_pid=%2 event=%3 active_before=1 active_reopened=1 duplicates=0",
+        below.sample.filament_remaining_mg, pid, first.event_id);
 }
 
 } // namespace wave
