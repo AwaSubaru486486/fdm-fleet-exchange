@@ -1,6 +1,12 @@
 /* FDM-Fleet SCADA design tokens as CSS variables. Source of truth: design-tokens.json */
+@font-face {
+  font-family: "FDM Serif";
+  src: url("../fonts/NotoSerifSC-SemiBold.subset.woff") format("woff");
+  font-weight: 500 700;
+  font-display: swap;
+}
 :root {
-  --font-serif: "Songti SC", "Noto Serif SC", "Source Han Serif SC", "STSong", Georgia, serif;
+  --font-serif: "FDM Serif", "Noto Serif SC", "Source Han Serif SC", "Songti SC", Georgia, serif;
   --font-sans: "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
   --font-mono: "SF Mono", "JetBrains Mono", "Cascadia Mono", Menlo, Consolas, monospace;
 

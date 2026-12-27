@@ -194,7 +194,7 @@
       el.querySelector(".t-lbl").textContent = lbl;
       el.querySelector(".flag").innerHTML = v.active_fault_mask ? icon("alert") : "";
       el.querySelector(".badge").textContent = v.unacknowledged_count || "";
-      el.title = d.name + " · " + (v.offline ? "离线" : F.STATE_ZH[st]) + (v.active_fault_mask ? " · " + F.faultNames(v.active_fault_mask).join("、") : "") + (v.data_stale && !v.offline ? " · 数据过期" : "") + (v.unacknowledged_count ? " · 未确认 " + v.unacknowledged_count : "");
+      el.setAttribute("aria-label", d.name + " " + (v.offline ? "离线" : F.STATE_ZH[st]) + (v.active_fault_mask ? " " + F.faultNames(v.active_fault_mask).join("、") : "") + (v.data_stale && !v.offline ? " 数据过期" : "") + (v.unacknowledged_count ? " 未确认 " + v.unacknowledged_count : ""));
     }
   }
 
@@ -266,29 +266,80 @@
     updatePlan();
     renderInspector(true);
   }
+  function focusDevice(id) {
+    if (ui.view !== "floor") goView("floor");
+    select(id);
+    if (ui.mode === "3d") setTimeout(() => twin.focus(id), 60); // wait one layout pass after the view becomes visible
+    else { const el = tiles.get(id); el.classList.remove("is-ping"); void el.offsetWidth; el.classList.add("is-ping"); }
+  }
+
+  // ------------------------------------------------------------------ hover preview
+  function showPeek(id, x, y) {
+    const el = $("#peek");
+    if (!id) { el.hidden = true; return; }
+    const d = F.dev(id), v = d.vis, s = v.sample, fs = s.field_states;
+    const st = v.first_beat_pending ? "待确认" : v.offline ? "离线" : F.STATE_ZH[s.device_state];
+    const ghost = v.data_stale || v.first_beat_pending;
+    const r = (k, html) => "<span>" + k + "</span><b>" + html + "</b>";
+    el.innerHTML = '<div class="pk-h"><b>' + d.short + "</b><span>" + st + (v.data_stale && !v.first_beat_pending ? " · 过期" : "") + "</span></div>" +
+      (v.active_fault_mask ? '<div class="pk-f">' + icon("alert") + F.faultNames(v.active_fault_mask).join("、") + "</div>" : "") +
+      '<div class="pk-g' + (ghost ? " is-ghost" : "") + '">' +
+      r("喷头", v.first_beat_pending ? na("Missing") : val(fs, "HotendTemperature", c1(s.hotend_temperature_centi_c) + "℃")) +
+      r("热床", v.first_beat_pending ? na("Missing") : val(fs, "BedTemperature", c1(s.bed_temperature_centi_c) + "℃")) +
+      r("进度", val(fs, "Progress", (s.progress_centi_pct / 100).toFixed(1) + "%")) +
+      r("剩余", val(fs, "RemainingTime", hms(s.remaining_time_s))) +
+      r("料量", val(fs, "RemainingFilament", grams(s.filament_remaining_mg) + " g")) +
+      "</div>" +
+      (v.unacknowledged_count ? '<div class="pk-a">' + sevShape(v.highest_unacknowledged, v.unacknowledged_count) + "未确认告警</div>" : "");
+    el.hidden = false;
+    const pw = el.offsetWidth, ph = el.offsetHeight;
+    let left = x + 16, top = y + 16;
+    if (left + pw > innerWidth - 8) left = x - pw - 16;
+    if (top + ph > innerHeight - 56) top = y - ph - 12;
+    el.style.left = left + "px"; el.style.top = top + "px";
+  }
+
+  function spotlightFault(id) {
+    if (ui.view !== "floor") return;
+    if (ui.mode === "3d") { twin.spotlight(id, 1500); return; }
+    const el = tiles.get(id);
+    document.body.classList.add("focus-dim"); el.classList.add("is-focus");
+    setTimeout(() => { document.body.classList.remove("focus-dim"); el.classList.remove("is-focus"); }, 1500);
+  }
 
   // ------------------------------------------------------------------ inspector
-  function chart(d) {
-    const W = 328, Hh = 128, pad = 4;
-    const pts = d.hist.slice(-120);
-    const rule = F.ruleFor(1, d.id), bedRule = F.ruleFor(2, d.id);
-    const lo = 2000, hi = 30000;
+  function miniChart(pts, key, limit, label, ok, stale) {
+    const W = 328, Hh = 64, pad = 5;
+    const vals = pts.filter((p) => !ok || ok(p)).map((p) => p[key]);
+    if (!vals.length) return '<div class="mchart"><div class="mc-h"><span>' + label + '</span><em>没有有效读数</em></div><div class="mc-na">' + na("Missing") + "</div></div>";
+    let lo = Math.min(...vals), hi = Math.max(...vals);
+    if (limit - hi < 2500) hi = Math.max(hi, limit);
+    const span = Math.max(600, hi - lo), mid = (hi + lo) / 2;
+    lo = mid - span * 0.62; hi = mid + span * 0.62;
     const y = (v) => Hh - pad - ((v - lo) / (hi - lo)) * (Hh - pad * 2);
-    const x = (i) => pad + (i / Math.max(1, 119)) * (W - pad * 2);
+    const x = (i) => pad + (i / 119) * (W - pad * 2 - 30);
     const off = 120 - pts.length;
-    const line = (key, ok) => {
-      let dstr = "", pen = false;
-      pts.forEach((p, i) => { const valid = ok ? ok(p) : true; if (!valid) { pen = false; return; } dstr += (pen ? "L" : "M") + x(i + off).toFixed(1) + " " + y(p[key]).toFixed(1); pen = true; });
-      return dstr;
-    };
+    let dstr = "", pen = false;
+    pts.forEach((p, i) => { if (ok && !ok(p)) { pen = false; return; } dstr += (pen ? "L" : "M") + x(i + off).toFixed(1) + " " + y(p[key]).toFixed(1); pen = true; });
+    const yl = y(limit);
+    const showLimit = limit >= lo && limit <= hi;
+    const cid = "clip-" + key;
+    const last = vals[vals.length - 1];
+    return '<div class="mchart' + (stale ? " is-stale" : "") + '"><div class="mc-h"><span>' + label + "</span><em>" + (Math.min(...vals) / 100).toFixed(1) + "–" + (Math.max(...vals) / 100).toFixed(1) + " ℃</em>" + (showLimit ? '<em class="mc-lim">阈值 ' + c1(limit) + "</em>" : "") + "</div>" +
+      '<svg class="chart" viewBox="0 0 ' + W + " " + Hh + '" preserveAspectRatio="none" role="img" aria-label="' + label + '温度曲线">' +
+      '<line class="ch-grid" x1="0" x2="' + W + '" y1="' + y(mid) + '" y2="' + y(mid) + '"/>' +
+      (showLimit ? '<defs><clipPath id="' + cid + '"><rect x="0" y="0" width="' + W + '" height="' + Math.max(0, yl) + '"/></clipPath></defs><rect class="ch-zone" x="0" y="0" width="' + W + '" height="' + Math.max(0, yl) + '"/><line class="ch-limit" x1="0" x2="' + W + '" y1="' + yl + '" y2="' + yl + '"/>' : "") +
+      '<path class="ch-' + key + '" d="' + dstr + '"/>' +
+      (showLimit ? '<path class="ch-over" clip-path="url(#' + cid + ')" d="' + dstr + '"/>' : "") +
+      '<circle class="ch-dot' + (showLimit && last > limit ? " is-over" : "") + '" cx="' + x(119) + '" cy="' + y(last) + '" r="3"/>' +
+      '<text class="ch-ax" x="' + (W - 2) + '" y="' + (y(mid) - 3) + '">' + (mid / 100).toFixed(0) + "</text>" +
+      "</svg></div>";
+  }
+  function chart(d) {
+    const pts = d.hist.slice(-120);
     const stale = d.vis.data_stale || d.vis.offline;
-    const grid = [5000, 10000, 15000, 20000, 25000].map((g) => '<line class="ch-grid" x1="0" x2="' + W + '" y1="' + y(g) + '" y2="' + y(g) + '"/><text class="ch-ax" x="' + (W - 2) + '" y="' + (y(g) - 3) + '">' + g / 100 + "</text>").join("");
-    const last = pts[pts.length - 1];
-    return '<svg class="chart' + (stale ? " is-stale" : "") + '" viewBox="0 0 ' + W + " " + Hh + '" preserveAspectRatio="none" role="img" aria-label="温度曲线">' + grid +
-      '<line class="ch-limit" x1="0" x2="' + W + '" y1="' + y(rule.threshold_value) + '" y2="' + y(rule.threshold_value) + '"/>' +
-      '<line class="ch-limit ch-limit-bed" x1="0" x2="' + W + '" y1="' + y(bedRule.threshold_value) + '" y2="' + y(bedRule.threshold_value) + '"/>' +
-      '<path class="ch-bed" d="' + line("bed", (p) => p.bedOk) + '"/><path class="ch-hot" d="' + line("hot") + '"/>' +
-      (last ? '<circle class="ch-dot" cx="' + x(119) + '" cy="' + y(last.hot) + '" r="3"/>' : "") + "</svg>";
+    return miniChart(pts, "hot", F.ruleFor(1, d.id).threshold_value, "喷头", null, stale) +
+      miniChart(pts, "bed", F.ruleFor(2, d.id).threshold_value, "热床", (p) => p.bedOk, stale);
   }
 
   function stateRows(d) {
@@ -386,7 +437,7 @@
       (ghost && !v.first_beat_pending ? '<div class="stale-note">' + icon("clock") + "下面是 " + ago(v.last_sample_age_ms) + "的读数，不是当前值</div>" : "") +
       (v.offline && !ghost ? '<div class="stale-note">' + icon("unplug") + "心跳已超时，遥测仍在到达</div>" : "") +
       (v.first_beat_pending ? '<div class="stale-note">' + icon("hourglass") + "首拍心跳未到，读数待确认</div>" : "") +
-      '<div class="insp-sec"><h3>温度 <span class="legend-inline"><i class="li-hot"></i>喷头 <i class="li-bed"></i>热床 <i class="li-lim"></i>阈值 ' + c1(F.ruleFor(1, d.id).threshold_value) + "℃" + (F.ruleFor(1, d.id).device_id ? "（单机覆盖）" : "") + "</span></h3>" + chart(d) + "</div>" +
+      '<div class="insp-sec"><h3>温度 <span class="legend-inline">近 120 个采样 · 纵轴自动缩放' + (F.ruleFor(1, d.id).device_id ? " · 喷头阈值为单机覆盖" : "") + "</span></h3>" + chart(d) + "</div>" +
       (v.first_beat_pending ? "" : readings(d) + '<div class="insp-sec"><h3>任务与耗材</h3>' + jobBlock(d) + "</div>") +
       (unacked.length ? '<div class="insp-sec"><h3>未确认告警</h3>' + unacked.slice(0, 4).map((e) => '<div class="ia">' + sevShape(e.severity) + '<span>' + esc(e.rule_name) + "<small>" + F.PHASE_ZH[e.phase] + " · " + wall(e.raised_utc_ms) + '</small></span><button class="btn btn-sm" data-ack="' + e.event_id + '">确认</button></div>').join("") + "</div>" : "");
     const sig = [cmdBlock(d), v.active_fault_mask, d.job ? d.job.job_id : 0, ui.insertOpen, S.commands.filter((c) => c.request.device_id === d.id).slice(0, 3).map((c) => c.request.cmd_id + c.lifecycle + c.exec_status).join()].join("|");
@@ -589,7 +640,7 @@
       enter() { goView("floor"); setMode("plan"); ui.sel = 0; updatePlan(); },
       target: () => tiles.get(37), done: () => ui.sel === 37 },
     { title: "故障注入", hint: "已切到 10×。给 037 注入「喷头超温」：先显示已发待核，回执到了才算执行。",
-      enter() { goView("floor"); select(37); if (S.speed !== 1000 && S.health.can_dispatch_command) F.dispatch("SetSpeedMultiplier", 0, { speed_multiplier_centi: 1000 }); },
+      enter() { goView("floor"); setMode("3d"); select(37); setTimeout(() => twin.focus(37), 780); if (S.speed !== 1000 && S.health.can_dispatch_command) F.dispatch("SetSpeedMultiplier", 0, { speed_multiplier_centi: 1000 }); },
       target: () => $('#insp-acts [data-inject="1"]'),
       done: () => S.alarms.some((e) => e.device_id === 37 && e.rule_id === 1 && e.run_batch_id === S.batch) },
     { title: "告警处置", hint: "先确认告警，再解除故障。确认和恢复是两件事，分开留痕。",
@@ -682,7 +733,8 @@
     if (ds.order) { if (ui.mode !== "plan") setMode("plan"); setOrder(ds.order); }
     if (ds.filter) { ui.filter = ui.filter === ds.filter ? null : ds.filter; renderCensus(); updatePlan(); }
     if (t.classList.contains("tile")) select(Number(ds.id));
-    if (ds.goto) { select(Number(ds.goto)); }
+    if (ds.goto) { focusDevice(Number(ds.goto)); }
+    if (ds.cam === "reset") twin.reset();
     if (ds.step) { let id = ui.sel + Number(ds.step); if (id < 1) id = 100; if (id > 100) id = 1; select(id); }
     if (ds.speed) { const rec = F.dispatch("SetSpeedMultiplier", 0, { speed_multiplier_centi: Number(ds.speed) }); toast(rec.lifecycle === "NotSent" ? "未发送：" + rec.status_detail : "倍速指令已发出 #" + rec.request.cmd_id, rec.lifecycle === "NotSent" ? "bad" : "info"); }
     if (ds.inject) { const rec = F.dispatch("InjectFault", ui.sel, { fault: Number(ds.inject) }); toast((rec.lifecycle === "NotSent" ? "未发送：" + rec.status_detail : "已发出 #" + rec.request.cmd_id + "，等回执"), rec.lifecycle === "NotSent" ? "bad" : "info"); renderInspector(); }
@@ -769,6 +821,7 @@
   });
 
   F.on((type, payload) => {
+    if (type === "alarm" && payload.phase === "Active" && payload.severity === "Critical" && !payload._spot && payload.run_batch_id === S.batch) { payload._spot = true; spotlightFault(payload.device_id); }
     if (type === "command" && payload.lifecycle === "Concluded" && payload.status_detail !== "已发出，等回执") {
       const p = payload;
       if (p.has_evidence && !p._toasted) { p._toasted = true; toast(F.CMD_ZH[p.request.cmd_type] + " #" + p.request.cmd_id + " · " + F.EXEC_ZH[p.exec_status], p.exec_status === "Executed" ? "ok" : "bad"); }
@@ -787,7 +840,9 @@
   }
 
   // ------------------------------------------------------------------ boot
-  twin = window.Twin($("#twin"), { devices: () => S.devices, select: (id) => select(id) });
+  twin = window.Twin($("#twin"), { devices: () => S.devices, select: (id) => { select(id); twin.focus(id); }, hover: (id, x, y) => showPeek(id, x, y) });
+  $("#plan").addEventListener("mousemove", (e) => { const t = e.target.closest(".tile"); showPeek(t ? Number(t.dataset.id) : 0, e.clientX, e.clientY); });
+  $("#plan").addEventListener("mouseleave", () => showPeek(0));
   buildPlan();
   setLayer("none");
   setOrder("space");

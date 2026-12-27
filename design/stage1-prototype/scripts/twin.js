@@ -12,7 +12,9 @@
     const cam = { yaw: -0.62, pitch: 0.78, zoom: 1, panX: 0, panY: 0 };
     const target = { yaw: cam.yaw, pitch: cam.pitch };
     let anim = null, dirty = true, w = 0, h = 0, dpr = 1, colors = {}, layer = "none", hoverId = 0;
-    let selected = 0, hatch = null, drag = null, onArrive = null;
+    let selected = 0, hatch = null, drag = null, onArrive = null, spot = null;
+    const LX = -0.55, LZ = -0.83; // light from back-left, fixed in world space
+    const NORM = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 
     const zoneSize = 5 * SP;
     const worldW = 2 * zoneSize + ZGAP, worldD = 2 * zoneSize + ZGAP;
@@ -114,6 +116,13 @@
         const x1 = x0 + zoneSize + 1, z1 = z0 + zoneSize + 1;
         ctx.lineWidth = 1;
         poly([project(x0, 0, z0), project(x1, 0, z0), project(x1, 0, z1), project(x0, 0, z1)], colors.sunk, colors.line);
+        ctx.strokeStyle = colors.line; ctx.globalAlpha = 0.55; ctx.beginPath();
+        for (let i = 1; i < 5; i++) {
+          const a = project(x0 + 0.5 + i * SP, 0, z0), b = project(x0 + 0.5 + i * SP, 0, z1);
+          const c = project(x0, 0, z0 + 0.5 + i * SP), e = project(x1, 0, z0 + 0.5 + i * SP);
+          ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.moveTo(c.x, c.y); ctx.lineTo(e.x, e.y);
+        }
+        ctx.stroke(); ctx.globalAlpha = 1;
         const lp = project(x0 + 0.2, 0, z0 - 0.9);
         ctx.fillStyle = colors.ink3;
         ctx.font = "600 " + Math.max(11, Math.round(scale() * 0.55)) + "px " + getComputedStyle(document.body).getPropertyValue("--font-serif");
@@ -122,6 +131,26 @@
 
       // heat / refill layers on the floor
       const k = scale();
+      const now = performance.now();
+      const spotOn = spot && now < spot.until;
+      // soft contact shadows, one blurred pass
+      ctx.save();
+      ctx.filter = "blur(" + Math.max(2, k * 0.28).toFixed(1) + "px)";
+      ctx.fillStyle = colors.dark ? "rgba(0,0,0,0.55)" : "rgba(70,50,30,0.20)";
+      ctx.beginPath();
+      for (const d of devices) {
+        const p = pos(d), r = 0.82, ox = -LX * 0.75, oz = -LZ * 0.75;
+        const q = [project(p.x - r + ox, 0, p.z - r + oz), project(p.x + r + ox, 0, p.z - r + oz), project(p.x + r + ox, 0, p.z + r + oz), project(p.x - r + ox, 0, p.z + r + oz)];
+        ctx.moveTo(q[0].x, q[0].y); q.slice(1).forEach((pt) => ctx.lineTo(pt.x, pt.y)); ctx.closePath();
+      }
+      ctx.fill();
+      ctx.restore();
+      // fault glow on the floor
+      for (const d of devices) {
+        if (!d.vis.sample.fault_mask) continue;
+        const p = pos(d);
+        poly(floorCircle(p.x, p.z, 1.75, 0, Math.PI * 2), colors.fault, null, 0.14 + 0.08 * Math.sin(now / 420));
+      }
       for (const d of devices) {
         const p = pos(d);
         const v = d.vis;
@@ -145,8 +174,13 @@
           ctx.globalAlpha = 1;
         }
         if (d.id === selected) {
-          ctx.lineWidth = 2; ctx.strokeStyle = colors.accent;
-          ctx.beginPath(); floorCircle(p.x, p.z, 1.32, 0, Math.PI * 2).forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y))); ctx.stroke();
+          const pulse = Math.sin(now / 520);
+          poly(floorCircle(p.x, p.z, 1.5, 0, Math.PI * 2), colors.accent, null, 0.12);
+          ctx.lineWidth = 2.5; ctx.strokeStyle = colors.accent;
+          ctx.beginPath(); floorCircle(p.x, p.z, 1.36 + 0.08 * pulse, 0, Math.PI * 2).forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y))); ctx.stroke();
+          ctx.lineWidth = 1; ctx.globalAlpha = 0.35 - 0.2 * pulse;
+          ctx.beginPath(); floorCircle(p.x, p.z, 1.7 + 0.12 * pulse, 0, Math.PI * 2).forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y))); ctx.stroke();
+          ctx.globalAlpha = 1;
         }
       }
 
@@ -164,18 +198,18 @@
         const shell = colors.surface;
         const corners = (y) => [project(p.x - r, y, p.z - r), project(p.x + r, y, p.z - r), project(p.x + r, y, p.z + r), project(p.x - r, y, p.z + r)];
         const bot = corners(0), top = corners(H), mid = corners(H * prog);
-        const alpha = off ? 0.42 : 1;
+        const alpha = (off ? 0.42 : 1) * (spotOn && d.id !== spot.id ? 0.22 : 1);
         ctx.lineWidth = 1;
         const sides = [[0, 1], [1, 2], [2, 3], [3, 0]].map(([a, b]) => ({ a, b, dd: (bot[a].d + bot[b].d) / 2 })).sort((x, y) => x.dd - y.dd);
-        const shade = [0.0, 0.1, 0.18, 0.06];
         if (off) ctx.setLineDash([3, 3]);
         for (const sd of sides) {
           const face = [bot[sd.a], bot[sd.b], top[sd.b], top[sd.a]];
-          const t = shade[(sd.a + 4) % 4];
+          const n = NORM[sd.a];
+          const t = 0.03 + 0.3 * (1 - Math.max(0, n[0] * LX + n[1] * LZ));
           poly(face, mix(shell.startsWith("#") ? shell : "#FAF7F1", colors.dark ? "#000000" : "#6b5a44", colors.dark ? t * 0.55 : t), off ? colors.offline : colors.lineStrong, alpha);
           if (prog > 0) {
             const band = [bot[sd.a], bot[sd.b], mid[sd.b], mid[sd.a]];
-            poly(band, mix(fillCol, colors.dark ? "#000000" : "#2b2418", t * 0.8), null, off ? 0.3 : 0.92);
+            poly(band, mix(fillCol, colors.dark ? "#000000" : "#2b2418", t * 0.8), null, (off ? 0.3 : 0.92) * (spotOn && d.id !== spot.id ? 0.22 : 1));
           }
           if (stale) { poly(face, hatch, null, 0.9); }
         }
@@ -204,6 +238,17 @@
       }
       for (const o of overlays) if (o.kind === "badge") drawBadge(o.at.x, o.at.y, o.d.vis, Math.max(7, k * 0.36));
       for (const o of overlays) if (o.kind === "label") drawLabel(o.at.x, o.at.y, o.d, o.strong);
+      // a thin lead from the selected machine to the detail panel on the right
+      const sd = devices.find((x) => x.id === selected);
+      if (sd && sd._screen && cam.pitch < 1.45 && !anim) {
+        const a = sd._screen, bx = w - 2, by = 56;
+        ctx.save();
+        ctx.strokeStyle = colors.accent; ctx.globalAlpha = 0.45; ctx.lineWidth = 1; ctx.setLineDash([2, 4]);
+        ctx.beginPath(); ctx.moveTo(a.x, a.y - 34); ctx.bezierCurveTo(a.x + (bx - a.x) * 0.5, a.y - 80, bx - 60, by, bx, by); ctx.stroke();
+        ctx.setLineDash([]); ctx.globalAlpha = 0.8; ctx.fillStyle = colors.accent;
+        ctx.beginPath(); ctx.arc(bx - 2, by, 2.5, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
     }
 
     function drawBadge(x, y, v, r) {
@@ -237,11 +282,11 @@
         cam.yaw = anim.from.yaw + (anim.to.yaw - anim.from.yaw) * e;
         cam.pitch = anim.from.pitch + (anim.to.pitch - anim.from.pitch) * e;
         cam.zoom = anim.from.zoom + (anim.to.zoom - anim.from.zoom) * e;
-        cam.panX = anim.from.panX * (1 - e); cam.panY = anim.from.panY * (1 - e);
+        cam.panX = anim.from.panX + ((anim.to.panX || 0) - anim.from.panX) * e; cam.panY = anim.from.panY + ((anim.to.panY || 0) - anim.from.panY) * e;
         dirty = true;
         if (k >= 1) { anim = null; if (onArrive) { const f = onArrive; onArrive = null; f(); } }
       }
-      if (layer === "refill") dirty = true;
+      if (layer === "refill" || selected || hooks.devices().some((d) => d.vis.sample.fault_mask) || (spot && t < spot.until + 300)) dirty = true;
       if (dirty) { draw(); dirty = false; }
       requestAnimationFrame(frame);
     }
@@ -271,13 +316,14 @@
       const d = pick(e.clientX - r.left, e.clientY - r.top);
       const id = d ? d.id : 0;
       if (id !== hoverId) { hoverId = id; dirty = true; canvas.style.cursor = id ? "pointer" : "grab"; }
+      if (hooks.hover) hooks.hover(id, e.clientX, e.clientY);
     });
     canvas.addEventListener("pointerup", (e) => {
       const r = canvas.getBoundingClientRect();
       if (drag && !drag.moved) { const d = pick(e.clientX - r.left, e.clientY - r.top); if (d) hooks.select(d.id); }
       drag = null;
     });
-    canvas.addEventListener("pointerleave", () => { if (hoverId) { hoverId = 0; dirty = true; } });
+    canvas.addEventListener("pointerleave", () => { if (hoverId) { hoverId = 0; dirty = true; } if (hooks.hover) hooks.hover(0); });
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
     canvas.addEventListener("wheel", (e) => { e.preventDefault(); cam.zoom = Math.max(0.6, Math.min(3.2, cam.zoom * (e.deltaY > 0 ? 0.92 : 1.08))); dirty = true; }, { passive: false });
 
@@ -300,6 +346,20 @@
         onArrive = cb;
       },
       snapPlan() { Object.assign(cam, { yaw: 0, pitch: PITCH_MAX, zoom: 1, panX: 0, panY: 0 }); dirty = true; },
+      focus(id, cb) {
+        const d = hooks.devices().find((x) => x.id === id);
+        if (!d || !w) return;
+        const p = pos(d);
+        const save = Object.assign({}, cam);
+        const to = { yaw: cam.pitch > 1.45 ? -0.62 : cam.yaw, pitch: cam.pitch > 1.45 ? 0.78 : cam.pitch, zoom: 1.9 };
+        Object.assign(cam, to, { panX: 0, panY: 0 });
+        const q = project(p.x, H * 0.6, p.z);
+        Object.assign(cam, save);
+        to.panX = w * 0.46 - q.x; to.panY = h * 0.55 - q.y;
+        anim = { t0: performance.now(), dur: matchMedia("(prefers-reduced-motion: reduce)").matches ? 1 : 820, from: Object.assign({}, cam), to };
+        onArrive = cb || null;
+      },
+      spotlight(id, ms) { spot = { id, until: performance.now() + (ms || 1400) }; dirty = true; },
     };
   }
 

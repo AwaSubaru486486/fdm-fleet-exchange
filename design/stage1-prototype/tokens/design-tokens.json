@@ -6,7 +6,7 @@
     "target": "16:9 desktop wall, 1920x1080 primary, 1440x810 minimum"
   },
   "font": {
-    "serif": { "$type": "fontFamily", "$value": ["Songti SC", "Noto Serif SC", "Source Han Serif SC", "STSong", "Georgia", "serif"] },
+    "serif": { "$type": "fontFamily", "$value": ["FDM Serif (Noto Serif SC SemiBold subset, OFL, bundled in fonts/)", "Noto Serif SC", "Source Han Serif SC", "Songti SC", "Georgia", "serif"] },
     "sans": { "$type": "fontFamily", "$value": ["PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", "system-ui", "sans-serif"] },
     "mono": { "$type": "fontFamily", "$value": ["SF Mono", "JetBrains Mono", "Cascadia Mono", "Menlo", "Consolas", "monospace"] },
     "numeric": { "$type": "other", "$value": "tabular-nums", "$description": "Every reading uses tabular numerals so live values never jitter." }
