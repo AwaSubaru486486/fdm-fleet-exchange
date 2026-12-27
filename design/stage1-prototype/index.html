@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FDM-Fleet · 车间集群管控</title>
+  <link rel="stylesheet" href="tokens/tokens.css">
+  <link rel="stylesheet" href="styles/app.css">
+  <script>
+    try { const t = localStorage.getItem("fdm-theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
+  </script>
+</head>
+<body>
+  <div class="app" id="app">
+    <header class="topbar">
+      <div class="brand">
+        <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18h16M6 18V8l6-4 6 4v10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M9 18v-5h6v5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+        <span class="brand-name">FDM-Fleet</span>
+        <span class="brand-sub">车间集群管控</span>
+      </div>
+
+      <div class="health" id="health"></div>
+
+      <div class="clocks" id="clocks"></div>
+
+      <div class="seg speed" id="speed" role="group" aria-label="全场倍速"></div>
+
+      <div class="life" id="life"></div>
+
+      <div class="top-tools">
+        <button class="icon-btn" id="btn-scenes" aria-label="演示场景"></button>
+        <button class="icon-btn" id="btn-theme" aria-label="切换明暗"></button>
+      </div>
+    </header>
+
+    <nav class="rail" id="rail" aria-label="视图"></nav>
+
+    <main class="stage" id="stage">
+      <section class="view view-floor is-active" data-view="floor">
+        <div class="floor-head">
+          <div class="census" id="census"></div>
+          <div class="floor-tools">
+            <div class="seg" id="seg-mode" role="group" aria-label="视角">
+              <button data-mode="3d">3D 车间</button>
+              <button data-mode="plan">平面</button>
+            </div>
+            <div class="seg" id="seg-layer" role="group" aria-label="图层">
+              <button data-layer="none">状态</button>
+              <button data-layer="heat">热力</button>
+              <button data-layer="refill">补料前瞻</button>
+            </div>
+            <div class="seg" id="seg-order" role="group" aria-label="排列">
+              <button data-order="space">按位置</button>
+              <button data-order="issue">异常优先</button>
+            </div>
+          </div>
+        </div>
+        <div class="floor-body">
+          <canvas class="twin" id="twin" aria-label="3D 车间"></canvas>
+          <div class="plan" id="plan"></div>
+          <div class="zones" id="zones"></div>
+          <div class="legend" id="legend"></div>
+        </div>
+      </section>
+
+      <section class="view" data-view="alarms"><div class="view-inner" id="v-alarms"></div></section>
+      <section class="view" data-view="commands"><div class="view-inner" id="v-commands"></div></section>
+      <section class="view" data-view="history"><div class="view-inner" id="v-history"></div></section>
+      <section class="view" data-view="stats"><div class="view-inner" id="v-stats"></div></section>
+      <section class="view" data-view="rules"><div class="view-inner" id="v-rules"></div></section>
+      <section class="view" data-view="vision"><div class="view-inner" id="v-vision"></div></section>
+    </main>
+
+    <aside class="inspector" id="inspector" aria-label="单机详情"></aside>
+
+    <footer class="script" id="script"></footer>
+  </div>
+
+  <div class="spot" id="spot" hidden><div class="spot-hole" id="spot-hole"></div><div class="coach" id="coach"></div></div>
+  <div class="pop" id="scenes" hidden></div>
+  <div class="modal" id="modal" hidden></div>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+
+  <script src="scripts/icons.js"></script>
+  <script src="scripts/mock.js"></script>
+  <script src="scripts/twin.js"></script>
+  <script src="scripts/app.js"></script>
+</body>
+</html>

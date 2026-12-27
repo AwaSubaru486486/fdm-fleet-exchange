@@ -1,0 +1,49 @@
+/* FDM-Fleet SCADA design tokens as CSS variables. Source of truth: design-tokens.json */
+:root {
+  --font-serif: "Songti SC", "Noto Serif SC", "Source Han Serif SC", "STSong", Georgia, serif;
+  --font-sans: "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: "SF Mono", "JetBrains Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+
+  --t-micro: 11px; --t-small: 12px; --t-body: 13px; --t-lead: 15px;
+  --t-title: 19px; --t-display: 28px; --t-hero: 40px;
+
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px;
+  --r-tile: 6px; --r-control: 8px; --r-panel: 12px; --r-pill: 999px;
+
+  --m-quick: 140ms; --m-base: 240ms; --m-camera: 720ms;
+  --ease: cubic-bezier(.2, .7, .1, 1);
+
+  color-scheme: light;
+  --canvas: #F3EEE5; --surface: #FAF7F1; --surface-sunk: #ECE5D8;
+  --line: #DED4C4; --line-strong: #C4B7A2;
+  --ink: #1F1B16; --ink-2: #574E43; --ink-3: #8A7F70;
+  --accent: #B8562F; --accent-soft: #F3DED2;
+  --printing: #4F7F5C; --printing-fill: #D5E3D3;
+  --idle: #9A907F;
+  --paused: #A57B1E; --paused-fill: #F0E3C2;
+  --offline: #8C857B; --stale: #9A8C74;
+  --fault: #D0182B; --fault-soft: #FADCDC;
+  --info: #3F6488; --warning: #B97810; --critical: #D0182B; --ok: #4F7F5C;
+  --shadow-pop: 0 12px 32px -12px rgba(60, 40, 20, .28), 0 2px 6px rgba(60, 40, 20, .08);
+  --scrim: rgba(31, 27, 22, .38);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --canvas: #191714; --surface: #221F1B; --surface-sunk: #151310;
+  --line: #38332C; --line-strong: #4E473E;
+  --ink: #EEE7DB; --ink-2: #B9AE9E; --ink-3: #847B6E;
+  --accent: #E2865F; --accent-soft: #3A2A21;
+  --printing: #86B892; --printing-fill: #2B3B2E;
+  --idle: #8F8677;
+  --paused: #D7A944; --paused-fill: #3B321E;
+  --offline: #7A7368; --stale: #8C806B;
+  --fault: #FF4655; --fault-soft: #44191C;
+  --info: #8DB2D8; --warning: #E9AC3F; --critical: #FF4655; --ok: #86B892;
+  --shadow-pop: 0 16px 40px -12px rgba(0, 0, 0, .6), 0 2px 8px rgba(0, 0, 0, .3);
+  --scrim: rgba(0, 0, 0, .55);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --m-quick: 1ms; --m-base: 1ms; --m-camera: 1ms; }
+}

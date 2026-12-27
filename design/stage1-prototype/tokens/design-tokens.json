@@ -1,0 +1,138 @@
+{
+  "$schema": "https://design-tokens.github.io/community-group/format/",
+  "$description": "FDM-Fleet SCADA stage-1 design tokens. Warm paper, ink and terracotta. Two themes share one state grammar.",
+  "meta": {
+    "baseline": "K10 = 5bd944e64771ac83a396ce85644d13a3b4970169",
+    "target": "16:9 desktop wall, 1920x1080 primary, 1440x810 minimum"
+  },
+  "font": {
+    "serif": { "$type": "fontFamily", "$value": ["Songti SC", "Noto Serif SC", "Source Han Serif SC", "STSong", "Georgia", "serif"] },
+    "sans": { "$type": "fontFamily", "$value": ["PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", "system-ui", "sans-serif"] },
+    "mono": { "$type": "fontFamily", "$value": ["SF Mono", "JetBrains Mono", "Cascadia Mono", "Menlo", "Consolas", "monospace"] },
+    "numeric": { "$type": "other", "$value": "tabular-nums", "$description": "Every reading uses tabular numerals so live values never jitter." }
+  },
+  "size": {
+    "text": {
+      "micro": { "$type": "dimension", "$value": "11px" },
+      "small": { "$type": "dimension", "$value": "12px" },
+      "body": { "$type": "dimension", "$value": "13px" },
+      "lead": { "$type": "dimension", "$value": "15px" },
+      "title": { "$type": "dimension", "$value": "19px" },
+      "display": { "$type": "dimension", "$value": "28px" },
+      "hero": { "$type": "dimension", "$value": "40px" }
+    },
+    "space": {
+      "1": { "$type": "dimension", "$value": "4px" },
+      "2": { "$type": "dimension", "$value": "8px" },
+      "3": { "$type": "dimension", "$value": "12px" },
+      "4": { "$type": "dimension", "$value": "16px" },
+      "5": { "$type": "dimension", "$value": "24px" },
+      "6": { "$type": "dimension", "$value": "32px" }
+    },
+    "radius": {
+      "tile": { "$type": "dimension", "$value": "6px" },
+      "control": { "$type": "dimension", "$value": "8px" },
+      "panel": { "$type": "dimension", "$value": "12px" },
+      "pill": { "$type": "dimension", "$value": "999px" }
+    },
+    "stroke": {
+      "hairline": { "$type": "dimension", "$value": "1px" },
+      "focus": { "$type": "dimension", "$value": "2px" }
+    }
+  },
+  "motion": {
+    "quick": { "$type": "duration", "$value": "140ms" },
+    "base": { "$type": "duration", "$value": "240ms" },
+    "camera": { "$type": "duration", "$value": "720ms", "$description": "3D to plan camera pitch. Spatial continuity, never a hard cut." },
+    "ease": { "$type": "cubicBezier", "$value": [0.2, 0.7, 0.1, 1] },
+    "reduced": { "$type": "other", "$value": "prefers-reduced-motion: all transitions collapse to opacity only" }
+  },
+  "color": {
+    "light": {
+      "canvas": { "$type": "color", "$value": "#F3EEE5" },
+      "surface": { "$type": "color", "$value": "#FAF7F1" },
+      "surfaceSunk": { "$type": "color", "$value": "#ECE5D8" },
+      "line": { "$type": "color", "$value": "#DED4C4" },
+      "lineStrong": { "$type": "color", "$value": "#C4B7A2" },
+      "ink": { "$type": "color", "$value": "#1F1B16" },
+      "ink2": { "$type": "color", "$value": "#574E43" },
+      "ink3": { "$type": "color", "$value": "#8A7F70" },
+      "accent": { "$type": "color", "$value": "#B8562F", "$description": "Terracotta. Interaction and selection only, never status." },
+      "accentSoft": { "$type": "color", "$value": "#F3DED2" },
+      "printing": { "$type": "color", "$value": "#4F7F5C" },
+      "printingFill": { "$type": "color", "$value": "#D5E3D3" },
+      "idle": { "$type": "color", "$value": "#9A907F" },
+      "paused": { "$type": "color", "$value": "#A57B1E" },
+      "pausedFill": { "$type": "color", "$value": "#F0E3C2" },
+      "offline": { "$type": "color", "$value": "#8C857B" },
+      "stale": { "$type": "color", "$value": "#9A8C74" },
+      "fault": { "$type": "color", "$value": "#D0182B", "$description": "Most saturated colour on screen. Reserved for physical faults." },
+      "faultSoft": { "$type": "color", "$value": "#FADCDC" },
+      "info": { "$type": "color", "$value": "#3F6488" },
+      "warning": { "$type": "color", "$value": "#B97810" },
+      "critical": { "$type": "color", "$value": "#D0182B" },
+      "ok": { "$type": "color", "$value": "#4F7F5C" }
+    },
+    "dark": {
+      "canvas": { "$type": "color", "$value": "#191714" },
+      "surface": { "$type": "color", "$value": "#221F1B" },
+      "surfaceSunk": { "$type": "color", "$value": "#151310" },
+      "line": { "$type": "color", "$value": "#38332C" },
+      "lineStrong": { "$type": "color", "$value": "#4E473E" },
+      "ink": { "$type": "color", "$value": "#EEE7DB" },
+      "ink2": { "$type": "color", "$value": "#B9AE9E" },
+      "ink3": { "$type": "color", "$value": "#847B6E" },
+      "accent": { "$type": "color", "$value": "#E2865F" },
+      "accentSoft": { "$type": "color", "$value": "#3A2A21" },
+      "printing": { "$type": "color", "$value": "#86B892" },
+      "printingFill": { "$type": "color", "$value": "#2B3B2E" },
+      "idle": { "$type": "color", "$value": "#8F8677" },
+      "paused": { "$type": "color", "$value": "#D7A944" },
+      "pausedFill": { "$type": "color", "$value": "#3B321E" },
+      "offline": { "$type": "color", "$value": "#7A7368" },
+      "stale": { "$type": "color", "$value": "#8C806B" },
+      "fault": { "$type": "color", "$value": "#FF4655" },
+      "faultSoft": { "$type": "color", "$value": "#44191C" },
+      "info": { "$type": "color", "$value": "#8DB2D8" },
+      "warning": { "$type": "color", "$value": "#E9AC3F" },
+      "critical": { "$type": "color", "$value": "#FF4655" },
+      "ok": { "$type": "color", "$value": "#86B892" }
+    }
+  },
+  "stateGrammar": {
+    "$description": "Four independent states, four independent visual channels. Any combination stays readable. Layer order bottom to top: fill, texture, frame, badge, flag. Badge and flag are never desaturated.",
+    "runState": {
+      "channel": "fill",
+      "Printing": "tile fills bottom-up by progress in printingFill, label in printing",
+      "Idle": "paper only, hairline frame, label in idle",
+      "Paused": "pausedFill with slow stripe rhythm, label 暂停",
+      "Stopping": "pausedFill, label 停止中",
+      "Fault": "run state shows the last state the device reported; the fault itself is carried by the flag channel"
+    },
+    "offline": {
+      "channel": "frame + saturation",
+      "rule": "dashed 1.5px frame in offline colour, base layer grayscale(1) and opacity .62, reading frozen with age label 'n 秒前'",
+      "trigger": "5 real seconds after the last valid CTRL heartbeat; 10x speed never shortens it"
+    },
+    "stale": {
+      "channel": "texture",
+      "rule": "45deg hairline hatch over the readings, clock glyph, readings switch to ghost ink with age",
+      "firstBeatPending": "hollow clock + 待确认 instead of a reading; never painted offline"
+    },
+    "fault": {
+      "channel": "corner flag",
+      "rule": "solid fault-colour folded corner top-right with the fault glyph; always top layer, never desaturated, survives offline and stale"
+    },
+    "unacknowledged": {
+      "channel": "badge",
+      "rule": "count badge top-left; shape encodes severity: circle = 提示 Info, triangle = 警告 Warning, diamond = 严重 Critical; stays after physical recovery until a human acknowledges"
+    }
+  },
+  "honesty": {
+    "validZero": "render 0",
+    "missing": "render — with dotted underline; tooltip says 缺测 / 无效 / 不适用",
+    "zeroDenominator": "render '— 不可计算' in ink3, no bar drawn; a computed 0% renders as a normal value with an empty bar",
+    "emptyQuery": "calm empty state with a widen-filter hint",
+    "failedQuery": "fault-tinted error strip with retry"
+  }
+}
