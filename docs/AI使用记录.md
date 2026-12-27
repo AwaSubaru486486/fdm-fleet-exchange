@@ -120,6 +120,21 @@
 - **本人修改与验证状态**：`已签发 API-v1.1 升级、合入 main 与同步 K7 授权（DEC-012）；本次归档核对与代码复述标为待本人验证`。
 - **关联证据**：`B2 = ada8d774ad804919353691ace91e5d4823b1b657`、`docs/handoffs/T01B-API-V1.1-ada8d77-r2.md`、`docs/决策与基线台账.md`（§1/§2/§3/§4/§5.1 `DEC-012`/§5.2 `ARC-006`/`ARC-007`）、`docs/需求验收与说明书索引.md`（§3.2 `RUN-002`）；各轮评审原文与敏感路由明细留本机受控目录。
 
+### `AI-007`｜外部 OrcaBot `K7` 唯一残余项 `R-01` 闭环与 `API-v1.2` 通道 2 落地（2026-12-26）
+- **关联任务与需求**：外部复审任务单 #004（`K7`）、`T01B-API-V1.2-001`（`C7`）、通道 2 集成 `I3`、`GATE2-V12-REV-ASTRA`（非作者 Codex `max` 第 1 轮）、`API-v1.2`（`B3 = a2a8cd8`）、前置关联 `REQ-B01b4`/`REQ-B04`/`REQ-B05`/`REQ-B07`/`REQ-D01`（业务模块 `02`–`05` 仍未开工）。
+- **实际使用的 AI 工具**：外部 OrcaBot（基于 `K7` 确认线协议/重组/队列/CMake/3D/三账零缺陷并精准定位 `console_contracts.h` 唯一残余 `R-01`）、`总指挥 01`（Codex `gpt-6.3-astra xhigh`，1 轮核实细化）、`工程树 01` 写手（Codex `gpt-6.3-astra high`，2 文件冻结 `C7`）、`07` 树全新非作者评审员（Codex `gpt-6.3-astra max`，1 轮 0 阻断通过）、`00 总协调`（Antigravity `gemini-4-neon`，重启后核验、通道 2 验收归档与双仓同步）。
+- **AI 给出的建议与实施总结**：
+  1. 针对 `R-01` 三处缺口，在 `src/common/console_contracts.h` 补齐 `CommandLifecycle` 与可回读 `commands()`/`tasks()`/`observeCommand()`、按字段原生单位表达低料 `mg` 与固化 `severity`/双时基抑制锚点的 `AlarmRule`/`AlarmRecord`，以及注册即推的 `ConsoleHealthState` 与 `observeHealth()`，全程 0 线协议改动；
+  2. 将 `tests/common/test_common.cpp` 原空桩升级为内存可回读 Mock 仓库与控制器，新增 3 个测试槽（Qt Test 升至 28 passed）；经全新非作者 Codex `max` 独立静审 12 项逐行核验 0 阻断通过，记录 3 条非阻断建议纳入 `03`–`05` 派工单。
+- **本人实际决策、主导与采纳**：
+  - 统筹多工具额度分配，拍板后续 Codex 代理一律默认 `--effort max`；
+  - 批准先完成 2 文件 `API-v1.2` 通道 2 闭环合入 `main` 并推双仓 `K8` 后停机汇报（`DEC-013`），确认 Antigravity 额度恢复正常后再定夺 `02`–`05` 开工节奏。
+- **代理自测 / 核验记录**：
+  - 服务端重启后按规范 §1.1 重核全部工作树与会话 `places`；核验 `C7`（`88e60d4`）仅改 2 文件、0 BOM/CRLF/NUL/硬编码/Qt 头；`I3`/`main`（`B3 = a2a8cd8`）独立复测 `ctest 2/2`（`1.47s`，Qt Test 28 passed / 0 failed）、A 类 blob `A_MISMATCH = 0`；
+  - 业务全链路 `REQ-B01`–`B07` 与 `M1`–`M5` 仍诚实保留 `未测`。
+- **本人修改与验证状态**：`已签发 API-v1.2 闭环与同步授权（DEC-013）；本次归档核对与代码复述标为待本人验证`。
+- **关联证据**：`B3 = a2a8cd82082877387057b9401de72c52859d352c`、`docs/handoffs/T01B-API-V1.2-a2a8cd8-r1.md`、`docs/决策与基线台账.md`（§1/§2/§3/§5.1 `DEC-013`/§5.2 `ARC-008`）、`docs/需求验收与说明书索引.md`（§3.2 `RUN-003`）。
+
 ---
 
 ## 3. 交付前 1 页纸附件草稿（随里程碑前置滚动浓缩，最终由本人核实定稿）

@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <limits>
 #include <type_traits>
+#include <utility>
 
 using namespace fdm::common;
 
@@ -103,6 +104,9 @@ class CommonContractTests final : public QObject {
 
 private slots:
     void consoleContracts();
+    void consoleCommandRecovery();
+    void consoleAlarmRecords();
+    void consoleHealthCallbacks();
     void commandParameters();
     void commandDigestAndTargets();
     void frameAndBody();
@@ -130,39 +134,204 @@ private slots:
 // Test-only factories. Production definitions belong to 04, 03, 06.
 namespace fdm::common {
 namespace {
+bool matchesHistory(const HistoryQueryFilter &filter, const BatchId &batch,
+                    std::uint32_t device, std::uint64_t time)
+{
+    return (!filter.filter_batch || filter.run_batch_id == BatchId{} || filter.run_batch_id == batch)
+        && (filter.device_id == 0 || filter.device_id == device)
+        && time >= filter.from_utc_ms && time <= filter.to_utc_ms;
+}
+
 struct MockRepository final : IDataRepository {
-    std::vector<DeviceVisualState> history(const HistoryQueryFilter &) const override { return {}; }
-    std::vector<AlarmRecord> alarms(const HistoryQueryFilter &) const override { return {}; }
-    std::vector<AlarmRule> rules() const override { return {}; }
-    StatsSummary statistics(const HistoryQueryFilter &) const override { return {1}; }
+    std::vector<DeviceVisualState> states;
+    std::vector<AlarmRecord> events;
+    std::vector<AlarmRule> savedRules;
+    std::vector<TaskTerminalRecord> terminals;
+    std::vector<CommandDispatchRecord> records;
+    bool failCommandWrite = false;
+
+    std::vector<DeviceVisualState> history(const HistoryQueryFilter &filter) const override
+    {
+        std::vector<DeviceVisualState> result;
+        for (const auto &state : states) {
+            if (matchesHistory(filter, state.run_batch_id, state.sample.device_id,
+                               state.sample.sample_real_utc_ms)) {
+                result.push_back(state);
+            }
+        }
+        return result;
+    }
+    std::vector<AlarmRecord> alarms(const HistoryQueryFilter &filter) const override
+    {
+        std::vector<AlarmRecord> result;
+        for (const auto &event : events) {
+            if (matchesHistory(filter, event.run_batch_id, event.device_id, event.raised_utc_ms)
+                && (!filter.filter_severity || filter.severity == event.severity)) {
+                result.push_back(event);
+            }
+        }
+        return result;
+    }
+    std::vector<AlarmRule> rules() const override { return savedRules; }
+    std::vector<CommandDispatchRecord> commands(const HistoryQueryFilter &filter) const override
+    {
+        std::vector<CommandDispatchRecord> result;
+        for (const auto &row : records) {
+            if (matchesHistory(filter, row.run_batch_id, row.request.device_id, row.issued_utc_ms)
+                && (!filter.only_pending_commands || row.lifecycle == CommandLifecycle::SentPending)) {
+                result.push_back(row);
+            }
+        }
+        return result;
+    }
+    std::vector<TaskTerminalRecord> tasks(const HistoryQueryFilter &filter) const override
+    {
+        std::vector<TaskTerminalRecord> result;
+        for (const auto &task : terminals) {
+            if (matchesHistory(filter, task.run_batch_id, task.device_id, task.ended_utc_ms)) {
+                result.push_back(task);
+            }
+        }
+        return result;
+    }
+    StatsSummary statistics(const HistoryQueryFilter &filter) const override
+    {
+        StatsSummary result;
+        for (const auto &task : tasks(filter)) {
+            if (task.state == TaskTerminalState::Completed) ++result.completed_jobs;
+            if (task.state == TaskTerminalState::Canceled) ++result.canceled_jobs;
+        }
+        return result;
+    }
     bool exportHistory(const HistoryQueryFilter &, const std::string &) const override { return true; }
-    PersistReceipt commit(const DeviceVisualState &) override { return {}; }
-    PersistReceipt commit(const AlarmRecord &) override { return {}; }
-    PersistReceipt commit(const TaskTerminalRecord &) override { return {}; }
-    PersistReceipt commit(const CommandDispatchRecord &) override { return {}; }
-    PersistReceipt saveRule(const AlarmRule &) override { return {ArchiveStatus::Committed}; }
+    PersistReceipt commit(const DeviceVisualState &state) override
+    {
+        states.push_back(state);
+        return {ArchiveStatus::Committed};
+    }
+    PersistReceipt commit(const AlarmRecord &event) override
+    {
+        for (auto &row : events) {
+            if (row.run_batch_id == event.run_batch_id && row.event_id == event.event_id) {
+                row = event;
+                return {ArchiveStatus::Committed};
+            }
+        }
+        events.push_back(event);
+        return {ArchiveStatus::Committed};
+    }
+    PersistReceipt commit(const TaskTerminalRecord &task) override
+    {
+        terminals.push_back(task);
+        return {ArchiveStatus::Committed};
+    }
+    PersistReceipt commit(const CommandDispatchRecord &record) override
+    {
+        if (failCommandWrite) {
+            return {ArchiveStatus::Failed, record.request_id, "mock write failed"};
+        }
+        auto saved = record;
+        saved.archive_status = ArchiveStatus::Committed;
+        for (auto &row : records) {
+            if (row.run_batch_id == record.run_batch_id && row.request.cmd_id == record.request.cmd_id) {
+                row = saved;
+                return {ArchiveStatus::Committed, record.request_id};
+            }
+        }
+        records.push_back(saved);
+        return {ArchiveStatus::Committed, record.request_id};
+    }
+    PersistReceipt saveRule(const AlarmRule &rule) override
+    {
+        for (auto &row : savedRules) {
+            if (row.rule_id == rule.rule_id && row.device_id == rule.device_id) {
+                row = rule;
+                return {ArchiveStatus::Committed};
+            }
+        }
+        savedRules.push_back(rule);
+        return {ArchiveStatus::Committed};
+    }
     void close() override {}
 };
 
 struct MockController final : IConsoleController {
-    explicit MockController(IDataRepository &repo) : repository(repo) {}
+    explicit MockController(IDataRepository &repo) : repository(repo)
+    {
+        HistoryQueryFilter filter;
+        filter.only_pending_commands = true;
+        for (const auto &row : repository.commands(filter)) {
+            recoveryQueries.push_back({row.request.cmd_id, row.run_batch_id});
+        }
+    }
     IDataRepository &repository;
+    std::vector<CmdQueryReqPayload> recoveryQueries;
+    ConsoleHealthState health;
+    std::function<void(const DeviceVisualState &)> onDevice;
+    std::function<void(const CommandDispatchRecord &)> onCommand;
+    std::function<void(const ConsoleHealthState &)> onHealth;
+
+    void publishHealth(ConsoleHealthState next)
+    {
+        next.can_recover_simulator = next.simulator_state == SimulatorProcessState::CrashedExited;
+        next.can_dispatch_command = next.ctrl_handshake_ready && !next.storage_degraded
+            && next.simulator_state == SimulatorProcessState::RunningVerified;
+        health = next;
+        if (onHealth) onHealth(health);
+    }
+    void publishDevice(const DeviceVisualState &state)
+    {
+        repository.commit(state);
+        if (onDevice) onDevice(state);
+    }
+    CommandDispatchRecord publishCommand(CommandDispatchRecord record)
+    {
+        const auto receipt = repository.commit(record);
+        record.archive_status = receipt.status;
+        if (receipt.status == ArchiveStatus::Failed) {
+            record.status_detail = receipt.detail;
+        }
+        if (onCommand) onCommand(record);
+        return record;
+    }
     CommandDispatchRecord dispatch(std::uint64_t id, const CmdRequestPayload &request) override
     {
-        return {{}, id, request.cmd_id};
+        CommandDispatchRecord record;
+        record.run_batch_id = health.active_batch_id;
+        record.request_id = id;
+        record.request = request;
+        if (!health.can_dispatch_command) {
+            return record;
+        }
+        record.issued_utc_ms = 1700000000000ull;
+        record.issued_ctrl_gen = 3;
+        record.lifecycle = CommandLifecycle::SentPending;
+        return publishCommand(record);
     }
     PersistReceipt updateRule(const AlarmRule &rule) override { return repository.saveRule(rule); }
     PersistReceipt acknowledge(const BatchId &, std::uint64_t) override { return {}; }
     bool startSimulator(const FleetInitConfig &) override { return true; }
     void stopSimulator() override {}
-    bool recoverSimulator() override { return true; }
+    bool recoverSimulator() override { return health.can_recover_simulator; }
     void observe(std::function<void(const DeviceVisualState &)> callback) override
     {
-        if (callback) {
-            callback({});
-        }
+        onDevice = std::move(callback);
     }
-    void close() override {}
+    void observeCommand(std::function<void(const CommandDispatchRecord &)> callback) override
+    {
+        onCommand = std::move(callback);
+    }
+    void observeHealth(std::function<void(const ConsoleHealthState &)> callback) override
+    {
+        onHealth = std::move(callback);
+        if (onHealth) onHealth(health);
+    }
+    void close() override
+    {
+        observe({});
+        observeCommand({});
+        observeHealth({});
+    }
 };
 
 struct MockProvider final : IExtensionProvider {
@@ -198,24 +367,328 @@ void CommonContractTests::consoleContracts()
     auto controller = createConsoleController(*repo);
     auto provider = createExtensionProvider();
     const IDataReadRepository &view = *repo;
+    TaskTerminalRecord completed;
+    completed.job_id = 7;
+    completed.state = TaskTerminalState::Completed;
+    QCOMPARE(repo->commit(completed).status, ArchiveStatus::Committed);
     QCOMPARE(provider->report(view, {}), std::string("1"));
     QCOMPARE(controller->updateRule({}).status, ArchiveStatus::Committed);
-    bool observed = false;
-    controller->observe([&observed](const DeviceVisualState &s) { observed = s.data_stale; });
-    QVERIFY(observed);
+    QCOMPARE(view.rules().size(), std::size_t(1));
     for (qulonglong id : {9007199254740993ull, 18446744073709551615ull}) {
         CmdRequestPayload request;
         request.cmd_id = id;
-        const QString digits = QString::number(controller->dispatch(4, request).cmd_id);
+        const auto record = controller->dispatch(4, request);
+        QCOMPARE(record.lifecycle, CommandLifecycle::NotSent);
+        const QString digits = QString::number(record.request.cmd_id);
         bool ok = false;
         QCOMPARE(digits.toULongLong(&ok), id);
         QVERIFY(ok);
     }
-    controller->observe({});
     provider.reset();
     controller->close();
     controller.reset();
     repo->close();
+}
+
+namespace {
+ConsoleHealthState runningHealth(const BatchId &batch)
+{
+    ConsoleHealthState state;
+    state.active_batch_id = batch;
+    state.ctrl_handshake_ready = true;
+    state.data_handshake_ready = true;
+    state.simulator_state = SimulatorProcessState::RunningVerified;
+    return state;
+}
+
+CmdRequestPayload jobCommand(std::uint64_t id, CommandType type, std::uint64_t job)
+{
+    CmdRequestPayload request;
+    request.cmd_id = id;
+    request.device_id = 7;
+    request.cmd_type = type;
+    request.params = type == CommandType::InsertJob
+        ? encodeCommandParams(type, InsertJobCommandParams{job, 20, 15, 400})
+        : encodeCommandParams(type, CancelJobCommandParams{job});
+    request.param_digest = computeCommandParamDigest(request);
+    return request;
+}
+
+void markExecuted(CommandDispatchRecord &record, std::uint32_t version)
+{
+    record.lifecycle = CommandLifecycle::Concluded;
+    record.exec_status = CommandExecStatus::Executed;
+    record.has_evidence = true;
+    record.evidence.cmd_id = record.request.cmd_id;
+    record.evidence.exec_status = record.exec_status;
+    record.evidence.applied_device_version = version;
+    record.evidence.applied_global_control_version = 2;
+    record.evidence.device_state = record.request.cmd_type == CommandType::InsertJob
+        ? DeviceState::Printing : DeviceState::Idle;
+}
+} // namespace
+
+void CommonContractTests::consoleCommandRecovery()
+{
+    MockRepository repo;
+    const IDataReadRepository &view = repo;
+    const BatchId a{1}, b{2};
+    const auto insert = jobCommand(1, CommandType::InsertJob, 42);
+    const auto cancel = jobCommand(2, CommandType::CancelJob, 42);
+    {
+        MockController first(repo);
+        first.publishHealth(runningHealth(a));
+        auto added = first.dispatch(101, insert);
+        markExecuted(added, 10);
+        QCOMPARE(first.publishCommand(added).archive_status, ArchiveStatus::Committed);
+        auto canceled = first.dispatch(102, cancel);
+        markExecuted(canceled, 11);
+        QCOMPARE(first.publishCommand(canceled).archive_status, ArchiveStatus::Committed);
+        TaskTerminalRecord terminal{a, 7, 42, 81, cancel.cmd_id, 1700000010000ull,
+                                    TaskTerminalState::Canceled};
+        QCOMPARE(repo.commit(terminal).status, ArchiveStatus::Committed);
+
+        const auto pending = jobCommand(3, CommandType::InsertJob, 43);
+        first.dispatch(103, pending);
+        first.publishHealth(runningHealth(b));
+        auto stopped = first.dispatch(201, insert);
+        stopped.lifecycle = CommandLifecycle::UnknownStopped;
+        stopped.status_detail = "evidence expired";
+        first.publishCommand(stopped);
+        first.dispatch(203, pending); // Same cmd_id, different batch.
+        first.close();
+    }
+
+    MockController rebuilt(repo);
+    QCOMPARE(rebuilt.recoveryQueries.size(), std::size_t(2));
+    QCOMPARE(rebuilt.recoveryQueries[0].run_batch_id, a);
+    QCOMPARE(rebuilt.recoveryQueries[1].run_batch_id, b);
+    for (const auto &query : rebuilt.recoveryQueries) {
+        QCOMPARE(query.cmd_id, 3ull);
+    }
+    HistoryQueryFilter filter;
+    filter.run_batch_id = b;
+    filter.only_pending_commands = true;
+    QCOMPARE(view.commands(filter).size(), std::size_t(2)); // filter_batch is false.
+    filter.filter_batch = true;
+    const auto pending = view.commands(filter);
+    QCOMPARE(pending.size(), std::size_t(1));
+    QCOMPARE(pending[0].request_id, 203ull);
+    QCOMPARE(pending[0].lifecycle, CommandLifecycle::SentPending);
+    QVERIFY(!pending[0].has_evidence);
+    filter.run_batch_id = {};
+    QCOMPARE(view.commands(filter).size(), std::size_t(2)); // All-zero batch.
+    filter.only_pending_commands = false;
+    filter.run_batch_id = b;
+    const auto stopped = view.commands(filter);
+    QCOMPARE(stopped.size(), std::size_t(2));
+    QCOMPARE(stopped[0].lifecycle, CommandLifecycle::UnknownStopped);
+    QCOMPARE(stopped[0].status_detail, std::string("evidence expired"));
+    QVERIFY(view.tasks(filter).empty());
+
+    filter.run_batch_id = a;
+    filter.device_id = 7;
+    const auto records = view.commands(filter);
+    QCOMPARE(records.size(), std::size_t(3));
+    QCOMPARE(records[0].request.cmd_type, CommandType::InsertJob);
+    QCOMPARE(records[0].request.params, insert.params);
+    QVERIFY(verifyCommandParamDigest(records[0].request));
+    QCOMPARE(records[0].issued_ctrl_gen, 3u);
+    QCOMPARE(records[0].issued_utc_ms, 1700000000000ull);
+    QCOMPARE(records[0].lifecycle, CommandLifecycle::Concluded);
+    QVERIFY(records[0].has_evidence && records[1].has_evidence);
+    QCOMPARE(records[0].evidence.exec_status, CommandExecStatus::Executed);
+    QCOMPARE(records[0].evidence.applied_device_version, 10u);
+    QCOMPARE(records[0].evidence.device_state, DeviceState::Printing);
+    QCOMPARE(records[1].request.cmd_type, CommandType::CancelJob);
+    QCOMPARE(records[1].evidence.applied_device_version, 11u);
+    const auto tasks = view.tasks(filter);
+    QCOMPARE(tasks.size(), std::size_t(1));
+    QCOMPARE(tasks[0].state, TaskTerminalState::Canceled);
+    QCOMPARE(tasks[0].job_id, 42ull);
+    QCOMPARE(tasks[0].cmd_id, records[1].request.cmd_id);
+    rebuilt.close();
+}
+
+void CommonContractTests::consoleAlarmRecords()
+{
+    MockRepository repo;
+    MockController controller(repo);
+    const IDataReadRepository &view = repo;
+    AlarmRule hot;
+    hot.rule_id = 1;
+    hot.rule_version = 1;
+    hot.clock = AlarmClock::Real;
+    hot.severity = AlarmSeverity::Critical;
+    AlarmRule low;
+    low.rule_id = 2;
+    low.rule_version = 1;
+    low.device_id = 7;
+    low.field = TelemetryFieldIndex::RemainingFilament;
+    low.trigger_below = true;
+    low.threshold_value = 500000; // REQ-B01b4, mg.
+    QCOMPARE(controller.updateRule(hot).status, ArchiveStatus::Committed);
+    QCOMPARE(controller.updateRule(low).status, ArchiveStatus::Committed);
+    const auto rules = view.rules();
+    QCOMPARE(rules.size(), std::size_t(2));
+    QCOMPARE(rules[0].device_id, 0u);
+    QCOMPARE(rules[0].field, TelemetryFieldIndex::HotendTemperature);
+    QCOMPARE(rules[0].threshold_value, 26500);
+    QVERIFY(!rules[0].trigger_below);
+    QCOMPARE(rules[1].device_id, 7u);
+    QCOMPARE(rules[1].kind, AlarmRuleKind::OverLimit);
+    QCOMPARE(rules[1].field, TelemetryFieldIndex::RemainingFilament);
+    QVERIFY(rules[1].trigger_below);
+    QCOMPARE(rules[1].threshold_value, 500000);
+
+    AlarmRecord process;
+    process.run_batch_id = {1};
+    process.event_id = 1;
+    process.device_id = low.device_id;
+    process.rule_id = low.rule_id;
+    process.rule_version = low.rule_version;
+    process.clock = low.clock;
+    process.severity = low.severity;
+    process.effective_threshold = low.threshold_value;
+    process.raised_utc_ms = 1700000000000ull;
+    process.has_remind_anchor = true;
+    process.last_reminded_process_ms = 42000;
+    process.reminder_count = 1;
+    QCOMPARE(repo.commit(process).status, ArchiveStatus::Committed);
+    process.phase = AlarmPhase::RecoveredPhysical;
+    process.ended_utc_ms = process.raised_utc_ms + 1200;
+    QCOMPARE(repo.commit(process).status, ArchiveStatus::Committed);
+
+    AlarmRecord real;
+    real.run_batch_id = process.run_batch_id;
+    real.event_id = 2;
+    real.device_id = 7;
+    real.rule_id = hot.rule_id;
+    real.rule_version = hot.rule_version;
+    real.clock = hot.clock;
+    real.severity = hot.severity;
+    real.effective_threshold = hot.threshold_value;
+    real.raised_utc_ms = 1700000005000ull;
+    real.has_remind_anchor = true;
+    real.last_reminded_real_utc_ms = real.raised_utc_ms;
+    real.reminder_count = 1;
+    QCOMPARE(repo.commit(real).status, ArchiveStatus::Committed);
+    ++hot.rule_version;
+    hot.severity = AlarmSeverity::Info;
+    hot.threshold_value = 27000;
+    QCOMPARE(controller.updateRule(hot).status, ArchiveStatus::Committed);
+    QCOMPARE(view.rules().at(0).rule_version, 2u);
+    const auto events = view.alarms({});
+    QCOMPARE(events.size(), std::size_t(2));
+    QCOMPARE(events[0].phase, AlarmPhase::RecoveredPhysical);
+    QCOMPARE(events[0].clock, AlarmClock::Process);
+    QVERIFY(events[0].has_remind_anchor);
+    QCOMPARE(events[0].last_reminded_process_ms, 42000ull);
+    QCOMPARE(events[0].last_reminded_real_utc_ms, 0ull);
+    QCOMPARE(events[0].effective_threshold, 500000);
+    QCOMPARE(events[1].clock, AlarmClock::Real);
+    QVERIFY(events[1].has_remind_anchor);
+    QCOMPARE(events[1].last_reminded_real_utc_ms, real.raised_utc_ms);
+    QCOMPARE(events[1].last_reminded_process_ms, 0ull);
+    QCOMPARE(events[1].severity, AlarmSeverity::Critical);
+    QCOMPARE(events[1].effective_threshold, 26500);
+    QCOMPARE(events[1].rule_version, 1u);
+
+    real.run_batch_id = {2};
+    real.has_remind_anchor = false;
+    real.last_reminded_real_utc_ms = 0;
+    real.remind_anchor_unknown_after_restart = true;
+    QCOMPARE(repo.commit(real).status, ArchiveStatus::Committed);
+    HistoryQueryFilter filter;
+    filter.filter_batch = true;
+    filter.run_batch_id = real.run_batch_id;
+    const auto afterRestart = view.alarms(filter);
+    QCOMPARE(afterRestart.size(), std::size_t(1));
+    QVERIFY(!afterRestart[0].has_remind_anchor);
+    QVERIFY(afterRestart[0].remind_anchor_unknown_after_restart);
+    controller.close();
+}
+
+void CommonContractTests::consoleHealthCallbacks()
+{
+    MockRepository repo;
+    MockController mock(repo);
+    IConsoleController &controller = mock;
+    auto state = runningHealth({1});
+    state.speed_multiplier_centi = 1000;
+    state.status_summary = "ready";
+    mock.publishHealth(state);
+
+    std::vector<ConsoleHealthState> health;
+    std::vector<CommandDispatchRecord> updates;
+    int deviceCalls = 0;
+    controller.observe([&deviceCalls](const DeviceVisualState &) { ++deviceCalls; });
+    controller.observeCommand([&updates](const CommandDispatchRecord &row) { updates.push_back(row); });
+    controller.observeHealth([&health](const ConsoleHealthState &s) { health.push_back(s); });
+    QCOMPARE(health.size(), std::size_t(1)); // Delivered before registration returned.
+    QCOMPARE(health[0].active_batch_id, state.active_batch_id);
+    QCOMPARE(health[0].speed_multiplier_centi, 1000u);
+    QCOMPARE(health[0].status_summary, std::string("ready"));
+    QVERIFY(health[0].ctrl_handshake_ready && health[0].data_handshake_ready);
+    QVERIFY(health[0].can_dispatch_command && !health[0].can_recover_simulator);
+    DeviceVisualState device;
+    device.run_batch_id = state.active_batch_id;
+    device.sample.device_id = 7;
+    mock.publishDevice(device);
+    QCOMPARE(deviceCalls, 1);
+
+    const auto insert = jobCommand(1, CommandType::InsertJob, 42);
+    auto late = controller.dispatch(101, insert);
+    QCOMPARE(updates.size(), std::size_t(1));
+    QCOMPARE(updates[0].lifecycle, CommandLifecycle::SentPending);
+    QCOMPARE(updates[0].archive_status, ArchiveStatus::Committed);
+    repo.failCommandWrite = true;
+    markExecuted(late, 10);
+    mock.publishCommand(late);
+    QCOMPARE(updates.size(), std::size_t(2));
+    QCOMPARE(updates[1].request_id, 101ull);
+    QCOMPARE(updates[1].request.cmd_id, insert.cmd_id);
+    QCOMPARE(updates[1].lifecycle, CommandLifecycle::Concluded);
+    QCOMPARE(updates[1].exec_status, CommandExecStatus::Executed);
+    QVERIFY(updates[1].has_evidence && updates[1].evidence == late.evidence);
+    QCOMPARE(updates[1].archive_status, ArchiveStatus::Failed);
+    QCOMPARE(updates[1].status_detail, std::string("mock write failed"));
+    const auto stored = repo.commands({});
+    QCOMPARE(stored.size(), std::size_t(1));
+    QCOMPARE(stored[0].lifecycle, CommandLifecycle::SentPending);
+    QVERIFY(!stored[0].has_evidence);
+
+    state.storage_degraded = true;
+    mock.publishHealth(state);
+    QVERIFY(health.back().storage_degraded && !health.back().can_dispatch_command);
+    QCOMPARE(controller.dispatch(102, insert).lifecycle, CommandLifecycle::NotSent);
+    repo.failCommandWrite = false;
+    state.storage_degraded = false;
+    state.ctrl_handshake_ready = false;
+    mock.publishHealth(state);
+    QVERIFY(!health.back().ctrl_handshake_ready && health.back().data_handshake_ready);
+    QVERIFY(!health.back().can_dispatch_command);
+    state.data_handshake_ready = false;
+    state.simulator_state = SimulatorProcessState::LinkLostUnverified;
+    mock.publishHealth(state);
+    QCOMPARE(health.back().simulator_state, SimulatorProcessState::LinkLostUnverified);
+    QVERIFY(!health.back().can_recover_simulator && !controller.recoverSimulator());
+    state.simulator_state = SimulatorProcessState::CrashedExited;
+    mock.publishHealth(state);
+    QCOMPARE(health.back().simulator_state, SimulatorProcessState::CrashedExited);
+    QVERIFY(health.back().can_recover_simulator && controller.recoverSimulator());
+    QCOMPARE(health.size(), std::size_t(5));
+
+    controller.observe({});
+    controller.observeCommand({});
+    controller.observeHealth({});
+    mock.publishDevice(device);
+    QCOMPARE(mock.publishCommand(late).archive_status, ArchiveStatus::Committed);
+    mock.publishHealth(runningHealth({2}));
+    QCOMPARE(deviceCalls, 1);
+    QCOMPARE(updates.size(), std::size_t(2));
+    QCOMPARE(health.size(), std::size_t(5));
+    controller.close();
 }
 
 void CommonContractTests::crcAndGoldenFrame()
