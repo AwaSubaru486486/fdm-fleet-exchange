@@ -984,11 +984,21 @@ void DataTest::visibleWriteFailures()
     command.run_batch_id = secondBatch;
     command.request.cmd_id = high;
     command.status_detail = "等待发送";
+    const QStringList before = QSqlDatabase::connectionNames();
     auto invalid = createDataRepository(files.directory.path().toStdString());
     const PersistReceipt unopened = invalid->commit(command);
     QCOMPARE(unopened.status, ArchiveStatus::Failed);
     QCOMPARE(unopened.request_id, large);
     QVERIFY(!unopened.detail.empty());
+    // The failed initialization must reach both queues and release the
+    // registered connection even while the repository is still alive.
+    try {
+        invalid->history({});
+        QFAIL("Read succeeded after SQLite initialization failed");
+    } catch (const std::runtime_error &error) {
+        QCOMPARE(std::string(error.what()), "fdm_data read failed: " + unopened.detail);
+    }
+    QCOMPARE(QSqlDatabase::connectionNames(), before);
     QCOMPARE(invalid->saveRule(AlarmRule {}).status, ArchiveStatus::Failed);
     QCOMPARE(invalid->commit(sample(1, 1)).status, ArchiveStatus::Failed);
     invalid->close();
@@ -1516,6 +1526,8 @@ void DataTest::closeBothQueues()
     auto repository = createDataRepository(path);
     if (!invalid) {
         QCOMPARE(repository->commit(sample(1, 1)).status, ArchiveStatus::Committed);
+        QVERIFY(QFile::exists(files.database + "-wal"));
+        QVERIFY(QFile::exists(files.database + "-shm"));
     }
     constexpr int pairs = 6;
     std::latch ready(2 * pairs);
@@ -1567,6 +1579,9 @@ void DataTest::closeBothQueues()
     expectReadFailures(*repository);
     QCOMPARE(repository->commit(sample(20, 20)).status, ArchiveStatus::Failed);
     if (!invalid) {
+        // The last writable connection must finish WAL cleanup before reopening.
+        QVERIFY(!QFile::exists(files.database + "-wal"));
+        QVERIFY(!QFile::exists(files.database + "-shm"));
         repository = files.open();
         QCOMPARE(repository->history({}).size(), static_cast<std::size_t>(1 + committed.load()));
     } else {

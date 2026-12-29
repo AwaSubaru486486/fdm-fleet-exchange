@@ -1,0 +1,14 @@
+*.qml text eol=lf
+*.js text eol=lf
+*.frag text eol=lf
+*.vert text eol=lf
+*.glsl text eol=lf
+*.rc text eol=lf
+qmldir text eol=lf
+*.mesh binary
+*.vbo binary
+*.ibo binary
+*.ao binary
+*.ttf binary
+FleetUi/fonts/Archivo-LICENSE.txt whitespace=-blank-at-eol
+FleetUi/fonts/NotoSansSC-LICENSE.txt whitespace=-blank-at-eol

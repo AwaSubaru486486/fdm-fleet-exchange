@@ -1,0 +1,3 @@
+*.qml text eol=lf
+*.inc text eol=lf
+*.mjs text eol=lf

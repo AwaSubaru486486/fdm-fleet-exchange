@@ -1,0 +1,678 @@
+{
+  "hall": {
+    "floor": {
+      "w": 1376,
+      "h": 1072,
+      "sd": 0.69437,
+      "sn": 0.026409
+    },
+    "probe": {
+      "n": [
+        26,
+        6,
+        20
+      ],
+      "sd": 0.75998,
+      "sn": 0.034386
+    }
+  },
+  "machine": {
+    "chamber": {
+      "n": 16,
+      "s": 0.116251
+    },
+    "foot": {
+      "n": 128,
+      "s": 0.004632
+    }
+  },
+  "models": [
+    {
+      "id": "bracket",
+      "k": 0,
+      "height": 0.41400000000000003,
+      "hollow": false,
+      "hard": 0.85
+    },
+    {
+      "id": "gear",
+      "k": 1,
+      "height": 0.216,
+      "hollow": false,
+      "hard": 0.7
+    },
+    {
+      "id": "impeller",
+      "k": 2,
+      "height": 0.28800000000000003,
+      "hollow": false,
+      "hard": 0.25
+    },
+    {
+      "id": "housing",
+      "k": 3,
+      "height": 0.324,
+      "hollow": true,
+      "hard": 0.9
+    },
+    {
+      "id": "bolt",
+      "k": 4,
+      "height": 0.48600000000000004,
+      "hollow": false,
+      "hard": 0.35
+    },
+    {
+      "id": "knob",
+      "k": 5,
+      "height": 0.234,
+      "hollow": false,
+      "hard": 0.5
+    },
+    {
+      "id": "manifold",
+      "k": 6,
+      "height": 0.378,
+      "hollow": false,
+      "hard": 0.6
+    },
+    {
+      "id": "planter",
+      "k": 7,
+      "height": 0.396,
+      "hollow": true,
+      "hard": 0.95
+    },
+    {
+      "id": "shade",
+      "k": 8,
+      "height": 0.5040000000000001,
+      "hollow": true,
+      "hard": 0
+    },
+    {
+      "id": "vase",
+      "k": 9,
+      "height": 0.54,
+      "hollow": true,
+      "hard": 0
+    }
+  ],
+  "contourSize": [
+    160,
+    64,
+    16
+  ],
+  "programs": [
+    [
+      "floor",
+      "main"
+    ],
+    [
+      "deck",
+      "main"
+    ],
+    [
+      "mach",
+      "main"
+    ],
+    [
+      "hall",
+      "main"
+    ],
+    [
+      "print",
+      "main"
+    ],
+    [
+      "glass",
+      "main"
+    ],
+    [
+      "pool",
+      "main"
+    ],
+    [
+      "final",
+      "main"
+    ],
+    [
+      "down",
+      "main"
+    ],
+    [
+      "up",
+      "main"
+    ],
+    [
+      "mach",
+      "shadow"
+    ],
+    [
+      "hall",
+      "shadow"
+    ],
+    [
+      "deck",
+      "shadow"
+    ],
+    [
+      "print",
+      "shadow"
+    ],
+    [
+      "mach",
+      "pre"
+    ],
+    [
+      "hall",
+      "pre"
+    ],
+    [
+      "floor",
+      "pre"
+    ],
+    [
+      "deck",
+      "pre"
+    ],
+    [
+      "print",
+      "pre"
+    ],
+    [
+      "hall",
+      "env"
+    ],
+    [
+      "envfloor",
+      "main"
+    ],
+    [
+      "mach",
+      "refl"
+    ],
+    [
+      "hall",
+      "refl"
+    ],
+    [
+      "deck",
+      "refl"
+    ],
+    [
+      "print",
+      "refl"
+    ],
+    [
+      "ao",
+      "main"
+    ],
+    [
+      "blur",
+      "main"
+    ],
+    [
+      "fog",
+      "main"
+    ],
+    [
+      "comp",
+      "main"
+    ],
+    [
+      "half",
+      "main"
+    ],
+    [
+      "dof",
+      "main"
+    ],
+    [
+      "soft",
+      "main"
+    ],
+    [
+      "tube",
+      "main"
+    ],
+    [
+      "tube",
+      "pre"
+    ]
+  ],
+  "units": {
+    "uPrn": 0,
+    "uModel": 1,
+    "uShC": 2,
+    "uShD": 3,
+    "uAO": 4,
+    "uPool": 5,
+    "uRefl": 6,
+    "uEnvD": 7,
+    "uEnvN": 8,
+    "uPrbD": 9,
+    "uPrbN": 10,
+    "uCham": 11,
+    "uFlD": 12,
+    "uFlN": 13,
+    "uDigit": 14,
+    "uFoot": 15,
+    "uTex": 16,
+    "uTex2": 17,
+    "uBloom": 18,
+    "uDof": 19
+  },
+  "stock": [
+    0.7011695015314021,
+    0.6523701054108211,
+    0.5604991522043282,
+    0.267358060183772,
+    0.2801243652610849,
+    0.29321614913237454,
+    0.03847274632019464,
+    0.042987010162657116,
+    0.051122050056493396,
+    0.4534564754857306,
+    0.14497212559723088,
+    0.05637409755197975,
+    0.11129941482466024,
+    0.16044351072534352,
+    0.10114516420959989,
+    0.06003160713631323,
+    0.11657577617857154,
+    0.20471011883667684,
+    0.5479935021969718,
+    0.4045408225679618,
+    0.19751643144034023,
+    0.18698850875884424,
+    0.16364067148528988,
+    0.14497212559723088
+  ],
+  "curve": [
+    1.34,
+    0.95,
+    1.1706134855215993,
+    0.44221262037910236
+  ],
+  "layout": {
+    "PX": 2.3,
+    "PZ": 1.5,
+    "BORDER": 0.46,
+    "AISLE_X": 2.2,
+    "AISLE_Z": 1.9,
+    "ZW": 11.5,
+    "ZD": 7.5,
+    "FW": 12.42,
+    "FD": 8.42,
+    "Y": 0.07,
+    "MX": -0.44,
+    "RX": 0.64,
+    "HALL": {
+      "x": 18.2,
+      "z": 13.4,
+      "h": 8.6
+    },
+    "BED": 0.27,
+    "OBJ": 0.9,
+    "MW": 0.98,
+    "MD": 0.94,
+    "MH": 1.16,
+    "ID": {
+      "x": 0.66,
+      "z": 0.44,
+      "h": 0.25
+    },
+    "EX": 13.52,
+    "EZ": 9.37,
+    "TOTAL_W": 27.04,
+    "TOTAL_D": 18.74,
+    "FOV": 26,
+    "wW": [
+      [
+        0.5300000000000002,
+        4.83
+      ],
+      [
+        5.890000000000001,
+        10.190000000000001
+      ],
+      [
+        11.25,
+        15.55
+      ],
+      [
+        16.61,
+        20.909999999999997
+      ],
+      [
+        21.970000000000002,
+        26.27
+      ]
+    ],
+    "wN": [
+      [
+        0.5,
+        4.7
+      ],
+      [
+        5.699999999999999,
+        9.899999999999999
+      ],
+      [
+        10.9,
+        15.1
+      ],
+      [
+        16.099999999999998,
+        20.3
+      ],
+      [
+        21.299999999999997,
+        25.5
+      ],
+      [
+        26.499999999999996,
+        30.7
+      ],
+      [
+        31.699999999999996,
+        35.9
+      ]
+    ]
+  },
+  "materials": {
+    "frame": 0,
+    "body": 1,
+    "bed": 2,
+    "head": 3,
+    "bar": 4,
+    "screen": 5,
+    "brass": 6,
+    "rubber": 7,
+    "lampR": 8,
+    "lampA": 9,
+    "lampW": 10,
+    "led": 11,
+    "steel": 12,
+    "spool": 13,
+    "wound": 14,
+    "panel": 15,
+    "inner": 16,
+    "deck": 20,
+    "deckEdge": 21,
+    "floor": 22,
+    "wall": 23,
+    "column": 24,
+    "mullion": 25,
+    "sky": 26,
+    "beam": 27,
+    "shelf": 28,
+    "box": 29,
+    "bench": 30,
+    "stock": 31,
+    "ceil": 34,
+    "skylight": 35,
+    "truss": 36,
+    "carton": 33
+  },
+  "sun": [
+    -0.7402591360543673,
+    0.46016108457433647,
+    -0.49017159009005407
+  ],
+  "look": {
+    "night": {
+      "sun": 0,
+      "led": 46,
+      "sky": 2.7,
+      "fog": 0.8,
+      "exposure": 2.5,
+      "bloom": 0.06,
+      "vignette": 0.4,
+      "grain": 0.016,
+      "sat": 1.04
+    },
+    "day": {
+      "sun": 1.7,
+      "led": 62,
+      "sky": 1,
+      "fog": 0.8,
+      "exposure": 1.12,
+      "bloom": 0.045,
+      "vignette": 0.24,
+      "grain": 0.01,
+      "sat": 1.08
+    }
+  },
+  "sunMatrix": {
+    "VP": [
+      -0.02568134106695652,
+      0.026769613847136497,
+      0.03251628950238228,
+      0,
+      0,
+      0.061946019530296326,
+      -0.020212829113006592,
+      0,
+      0.03878406807780266,
+      0.017725825309753418,
+      0.021531056612730026,
+      0,
+      0.002620544983074069,
+      -0.2574687898159027,
+      0.09772463142871857,
+      1
+    ],
+    "d": 42.99598901906798,
+    "range": 45.53158878458948
+  },
+  "meshes": {
+    "hi": {
+      "vertices": 5546,
+      "indices": 17706
+    },
+    "lo": {
+      "vertices": 1298,
+      "indices": 4446
+    },
+    "glass": {
+      "vertices": 8,
+      "indices": 12
+    },
+    "hall": {
+      "vertices": 81456,
+      "indices": 226212
+    },
+    "roof": {
+      "vertices": 6156,
+      "indices": 9234
+    },
+    "lights": {
+      "vertices": 320,
+      "indices": 480
+    },
+    "deck": {
+      "vertices": 96,
+      "indices": 528
+    },
+    "floor": {
+      "vertices": 4,
+      "indices": 6
+    }
+  },
+  "perimeter": [
+    {
+      "name": "inbound",
+      "first": 162432,
+      "count": 14052,
+      "min": [
+        -11.914,
+        0,
+        15.788
+      ],
+      "max": [
+        -5.803,
+        1.199,
+        17.898
+      ]
+    },
+    {
+      "name": "dispatch",
+      "first": 176484,
+      "count": 9852,
+      "min": [
+        4.415,
+        0,
+        15.574
+      ],
+      "max": [
+        10.803,
+        1.899,
+        16.497
+      ]
+    },
+    {
+      "name": "staging",
+      "first": 186336,
+      "count": 7620,
+      "min": [
+        13.607,
+        0,
+        15.192
+      ],
+      "max": [
+        16.689,
+        1.145,
+        17.371
+      ]
+    },
+    {
+      "name": "maintenance",
+      "first": 193956,
+      "count": 11850,
+      "min": [
+        20.183,
+        0,
+        4.7
+      ],
+      "max": [
+        21.215,
+        1.699,
+        10.198
+      ]
+    },
+    {
+      "name": "filament",
+      "first": 205806,
+      "count": 20406,
+      "min": [
+        20.354,
+        0,
+        -10.305
+      ],
+      "max": [
+        21.898,
+        2.097,
+        -1.706
+      ]
+    }
+  ],
+  "sha256": {
+    "model.bin": "d1e414222a882528d969ae513a8562cdab2a2c2740854479f85407aaf41ea198",
+    "hi.vbo": "f363bb186775b1d26d6613eb101b1c4558e69cb96dc6809216597884c15db58e",
+    "hi.ibo": "08a50a1d37e1ec3e837eb975f4b2d93675c7489d6d3f996c4147082e04e33982",
+    "hi.ao": "8686f07123c1dcc9202b2d50b7fdb0abb9deb2a36cfbd169c4a9e1df18e20f41",
+    "lo.vbo": "32e1a31341236ea67bd8d6093ae68b208828eff0eb6480efb23b4c35b527c4bc",
+    "lo.ibo": "7bce4b3db8753a28e5b951e606fd03a98c716370ba2bc90d9bb89e59c7b74462",
+    "lo.ao": "573b1f1ac651f47a40e497804aff8fc043f9b2b8acadc7c3a081af7cb462f3e3",
+    "glass.vbo": "ab344b60962334ce2f93a7496cf9ed911d2c114776e25a0e9e5bbf13e9a3d15f",
+    "glass.ibo": "cfa9d0ebd70f82671873b67e96a9c2ada648c7be237b9e03db3fefbef652b19d",
+    "hall.vbo": "bd97683f4a1bf15e500374c102f6afbe0b194ee2460c524d327f5e2a4de80b00",
+    "hall.ibo": "d34fea40b488076e13f04e94e8df5214a9b88d47dd560f373de17760bb0abe50",
+    "roof.vbo": "f1831a65be46d205b01d76e4a94cd86a1c353e9468fb9de21bcbc4d926787887",
+    "roof.ibo": "dc84d8d8eb7e5d980fd7451a07d9ce1d6b1736474fa9737b3627c16b7dcd176a",
+    "lights.vbo": "9b765bba091b5afa20643d89b15a227bf6d5e8912530c77a72549cdd23be6cda",
+    "lights.ibo": "c4ef25f22436617659998b73d66296a7c6a5d83e1f425b7e9b48d3faae41b54d",
+    "deck.vbo": "1e508c194904ab2eefc43f22eae8f3060c14074664e9a0854f069e75dd057c12",
+    "deck.ibo": "00a92fb4142d3ab98a6e371fe1fee8841b4093a45054461a02c5544103b27905",
+    "floor.vbo": "bf0c6ef7e0b6b71a5ea6ccccac41b12643904b5d9f7bd77fca1014021f851e3c",
+    "floor.ibo": "fe78c65211dd0b56a97024fb61111e686ef1fe054aa132ba58e2891ac496f1ee",
+    "prbD.bin": "919ed2903bd8ee8b3596682eebc5fb9b60acafe9ca1411c4e32f600c27889216",
+    "prbN.bin": "fa826cd69e6b1e39179623c7560d50ce3d43212e230211a293b0529b85703ca9",
+    "cham.bin": "eebff9ff4e2dee46bd0c7a12dd5225565d5ff4320d089f134465a7162e2263cd",
+    "foot.bin": "1f461dd428c67c81e2dafe25108ab7b4b0aa21cb311646585e9b52985496025f",
+    "flD.png": "3a8f05d6bc790fe80d9542fd5b38f05f6db412f4ae883f8fd8f0fc9f4db67942",
+    "flN.png": "5865cf34d0819fcc2f24d862d080328b8cc8de8801f506ac8fcf2cfae834beb3",
+    "floor.main.vert": "7f09a8e03765a5ce49462398a7c14f2cb39481a43a651cfb944605fcde069b57",
+    "floor.main.frag": "9a30b01c3cc63b77abd2e0d9408324041aa644d2b5400cdbc43e7925353dead0",
+    "deck.main.vert": "5c9dfbb6f91dcc38ca9dc34d8be34e9a6018f27696d09a3265ce2564c85764f4",
+    "deck.main.frag": "604d599aa636bf7960be153aa5f61b1572a24606fac2394bc6a5f100531f4c34",
+    "mach.main.vert": "e5e7cdb615d86b19abe14210a1f7b81f6b54fde19d46c3e436711414afbb664c",
+    "mach.main.frag": "8ff0a12fa8049bb7db020aa86add9cb9f32d4fe5f8ed43701ee7f3d0c6236ecf",
+    "hall.main.vert": "f121a6d7a8d6442bf0d708f40a3976893dea55c2e96702d5ee22094ac11d7408",
+    "hall.main.frag": "88b7a3f41b0cadf216f02df4c65c832e40b220684c0c27749cd33ad87d9727ea",
+    "print.main.vert": "ce8b398d43bee0e69307ef6c63aa903bafa04f0f16ce8bc566a5e1d9d864ec2c",
+    "print.main.frag": "1a8f854a2fc1cc7e409d682d36fb82d4ba313218fada138a426568ffd44d0573",
+    "glass.main.vert": "f04a8d1ecfc7a64a0f4d489d1f88dadec88230edda9b51088f655aab2454efdc",
+    "glass.main.frag": "b5e91a44a18b21513c679cd2308cdd497b8beb0e719a9bbb833a94d2ffcf1516",
+    "pool.main.vert": "2f1f2a38430302ccb7306b8bdbfdab19b75080d69f22cd5b3c1e878e53064437",
+    "pool.main.frag": "8c8a1d5800763d0b5704cde3d6084dab1df65ebad8319576decf371f580e38d6",
+    "final.main.vert": "500e8c197bb85c054ad0918f84a4587193b0fdab26414ac3c68d846ea90bcef4",
+    "final.main.frag": "cbea5a24c6a6035b0287fd666f2df555cd1ea78e035fccb93bff3ce9d1aa97cf",
+    "down.main.vert": "500e8c197bb85c054ad0918f84a4587193b0fdab26414ac3c68d846ea90bcef4",
+    "down.main.frag": "37a1b26939f8a60f67aa6667c30f83689d7ff62411f3e25f9826cfdc38c216d7",
+    "up.main.vert": "500e8c197bb85c054ad0918f84a4587193b0fdab26414ac3c68d846ea90bcef4",
+    "up.main.frag": "cee185374fab9c32a6573ec296f4e8237c03e44738eeee6d917241525ed7594f",
+    "mach.shadow.vert": "7be38d93ab16e146149fad334663d9a48434f92a6e359e529beb3d66864fc3a7",
+    "mach.shadow.frag": "8881b75422f318d3b2136237367ebbfb6c28d54ea3b378fa18bde55a15094e8c",
+    "hall.shadow.vert": "22c4d55078f881b5d50614b7b853e416c7bd658eb126992aa45e47492e019149",
+    "hall.shadow.frag": "55f5f49219611af8f85112e809702d3f2df2cf41208973aa9ba4ef7fb3caa555",
+    "deck.shadow.vert": "faffa248c7ebcf5a67b27e92e9fac5e7ff8283be7c94cb07098b48013ba4cb82",
+    "deck.shadow.frag": "1ab6a2fc4a5ca0bb7a2ca9be29de47b9bc9810367ef404ce78f24a1d13b5f9a2",
+    "print.shadow.vert": "4746d5ea33b531725d219d1e1211c3a974d0ba019c6cd8d3bb395afb3a0f104e",
+    "print.shadow.frag": "a8995e0e5dcf2b441aaa313d379dd9750d680dfe4f4168d95556aad42155e1f7",
+    "mach.pre.vert": "f8669abf07f664e1e0daf5ea119580daec4275cace45f14e1f16498adf3ad20e",
+    "mach.pre.frag": "f8bfc227ffb60512559da11e1bfbf8690c50a838c69a5e2eb68f6842f5124939",
+    "hall.pre.vert": "13275ea31e7e785524377b41eb67bafab9efcd90415fe2ba2b38715af2ebe406",
+    "hall.pre.frag": "e64fcd7b70607ce2d890990444e8cc80694d6c39faa029dc1ee489e7f22012a2",
+    "floor.pre.vert": "e1e1f17a244aec71a9134d0fe56460685781b71aab637fb2e1708ee3a562f367",
+    "floor.pre.frag": "fbf79fd2459d4597388090418b7d338b2465201207569586033c5f7aface4503",
+    "deck.pre.vert": "4310d15df5c12f04f336063da30ec168abdd56d7add240fa3a3cc27107da0cb9",
+    "deck.pre.frag": "ea5ce4d65629d3173916b8cff454e0e0d286a375a5169f3176ea7387ca42dcef",
+    "print.pre.vert": "fecf4fdda63aff2d0de0ccf0a145ac45c16f0cb345382e5c35dfc41ddd06de9f",
+    "print.pre.frag": "3d4ce2a8218fa8a65f7f02b2292b6401ed88dcabec42205ed3628ced8f3cbb46",
+    "hall.env.vert": "19e2d1cfe2e669d3cc0a22e0ab9d4f3362ed023fa068905e46231858584b4602",
+    "hall.env.frag": "d3466c72eb9fa7d2edf9a4f7076953a46951b06e66359c3d1f0f07f40161026a",
+    "envfloor.main.vert": "083a4417e25e124242ebd2eb9e427753b4d39d035061a34b4781c9e2440972c9",
+    "envfloor.main.frag": "c2ae60dbc7de5ede85c57a9b5bf63575154e5bc76f054065c56149db6976885c",
+    "mach.refl.vert": "b4042c724b88f5760a7353585909c165b57bed96f23083fa7cb81e6cd661cc86",
+    "mach.refl.frag": "ef0151a3be0d7e9284a1834142391dbe0447170c90f7500e22ff02f0bfa27067",
+    "hall.refl.vert": "f0b095ebdc91927ddb6695d430b20799e6c3eb5b14ae4ba5cc4b43c5f0515edf",
+    "hall.refl.frag": "015d0f0377d87f465c23f0c4d2cd902e4690e6939ed7b0db8534fd22ff298575",
+    "deck.refl.vert": "e49ac1a5a6793452ff0a4b5d2268fd6d7325757de18b538b18e99ed3f1c456e5",
+    "deck.refl.frag": "ae1756f0cc0d738037d9391eaf18910669e86907925a360d746c6ed911daaf32",
+    "print.refl.vert": "f2f1e94a00d2ccc58f388d5366703a4bbbf2024e84b341c40bd921891c4f5236",
+    "print.refl.frag": "a5c2a2062ceb6582be9aab8be2d946110053638c64f0563924c6a29fc106254b",
+    "ao.main.vert": "500e8c197bb85c054ad0918f84a4587193b0fdab26414ac3c68d846ea90bcef4",
+    "ao.main.frag": "ae6afccadad5abb2b88e069c71b8ba0360d6e88e102e6fd5272ac36b1077a2cb",
+    "blur.main.vert": "500e8c197bb85c054ad0918f84a4587193b0fdab26414ac3c68d846ea90bcef4",
+    "blur.main.frag": "23268ad925f2e769694dd2e675a34647063abc3bce7be21c5fd7de132102785b",
+    "fog.main.vert": "500e8c197bb85c054ad0918f84a4587193b0fdab26414ac3c68d846ea90bcef4",
+    "fog.main.frag": "1b2ad89b987135cd6c84cc7575aa33f49654df263cdb6f6eb2e02ef8980a638b",
+    "fog.ultra.frag": "dabb1a7fea39f6544ae9fe57c1386d6ce16b04c850f81f15f6054d40c2906f8f",
+    "comp.main.vert": "500e8c197bb85c054ad0918f84a4587193b0fdab26414ac3c68d846ea90bcef4",
+    "comp.main.frag": "acc2fc322f7aa1e5dcdba352a04c2c83f47bdfc27e36574028fb107775cd9d4d",
+    "half.main.vert": "500e8c197bb85c054ad0918f84a4587193b0fdab26414ac3c68d846ea90bcef4",
+    "half.main.frag": "a1971866c018ab6af2db778c6b8125b3b3f68b6d8dc307188e8b5d7cb42cf446",
+    "dof.main.vert": "500e8c197bb85c054ad0918f84a4587193b0fdab26414ac3c68d846ea90bcef4",
+    "dof.main.frag": "b5d29e9ad91ead61d9b516db22d7efc90b78b876a4ae146e7451260221c9ba61",
+    "dof.ultra.frag": "ce0d831b0c52d46e5d97b55077784fe2dcd49bd39ade673b839a69d93c604091",
+    "soft.main.vert": "500e8c197bb85c054ad0918f84a4587193b0fdab26414ac3c68d846ea90bcef4",
+    "soft.main.frag": "1d04dea9b03c6b7020a3affd34683571d6a3528be180a987c92ed9c3095079f5",
+    "tube.main.vert": "0bb2328ff31ee953215626575a9824996d768c4aa3b56c55d67408a0225dcbd3",
+    "tube.main.frag": "b80ffe82bd930e3dd678c87ddd4a02cfcd5e5114310e053178b7a59887a016ce",
+    "tube.pre.vert": "ec86dd85d733883ebf76b63375b4b2148bb118f6b8365d858a41d7384d1507c8",
+    "tube.pre.frag": "3abaca9fb4860702b27c376510860a02963626255a8b6a4cf167937988e908af"
+  }
+}

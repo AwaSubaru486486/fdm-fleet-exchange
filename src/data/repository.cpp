@@ -1,13 +1,16 @@
 #include "storage.h"
 
+#include <QScopeGuard>
+#include <QThread>
 #include <QUuid>
 
 #include <condition_variable>
+#include <exception>
 #include <future>
+#include <memory>
 #include <mutex>
 #include <queue>
 #include <stdexcept>
-#include <thread>
 #include <utility>
 
 namespace fdm::common {
@@ -16,22 +19,23 @@ namespace {
 class Repository final : public IDataRepository {
 public:
     explicit Repository(const std::string &path)
-        : separateReader_(path != ":memory:"),
-          writer_(&Repository::serve, this, Access::Write, path)
+        : separateReader_(path != ":memory:")
     {
+        std::string readerStartError = "Cannot start SQLite reader thread";
+        writer_ = startWorker(Access::Write, path);
         if (separateReader_) {
             try {
-                reader_ = std::thread(&Repository::serve, this, Access::Read, std::string {});
+                reader_ = startWorker(Access::Read, {});
             } catch (...) {
                 // The writer may already be waiting for the reader's open result.
-                readerOpened_.set_value("Cannot start SQLite reader thread");
-                close();
+                readerOpened_.set_value(std::move(readerStartError));
+                closeNoThrow();
                 throw;
             }
         }
     }
 
-    ~Repository() override { close(); }
+    ~Repository() override { closeNoThrow(); }
 
     PersistReceipt commit(const DeviceVisualState &value) override { return write(value); }
     PersistReceipt commit(const AlarmRecord &value) override { return write(value); }
@@ -93,20 +97,10 @@ public:
 
     void close() override
     {
-        std::call_once(closeOnce_, [this] {
-            // One admission lock stops both queues. Workers drain every
-            // accepted job, including jobs submitted before initialization.
-            {
-                std::lock_guard<std::mutex> lock(mutex_);
-                stopping_ = true;
-            }
-            writes_.ready.notify_all();
-            reads_.ready.notify_all();
-            if (reader_.joinable()) {
-                reader_.join();
-            }
-            writer_.join();
-        });
+        closeNoThrow();
+        if (waitFailed_) {
+            throw std::runtime_error("Cannot wait for SQLite worker thread");
+        }
     }
 
 private:
@@ -127,12 +121,32 @@ private:
     mutable Queue reads_;
     bool stopping_ = false;
     std::once_flag closeOnce_;
+    bool waitFailed_ = false;
     std::promise<OpenResult> writerOpened_;
     std::promise<std::string> readerOpened_;
-    std::thread writer_;
-    std::thread reader_;
+    std::promise<void> readerClosed_;
+    std::unique_ptr<QThread> writer_;
+    std::unique_ptr<QThread> reader_;
 
-    void serve(Access access, const std::string &path);
+    std::unique_ptr<QThread> startWorker(Access access, std::string path)
+    {
+        // MinGW std::thread can release thread-local storage before Qt runs its cleanup.
+        std::unique_ptr<QThread> worker(QThread::create([this, access, movedPath = std::move(path)] {
+            serve(access, movedPath);
+        }));
+        if (!worker) {
+            throw std::runtime_error("Cannot create SQLite worker thread");
+        }
+        worker->start();
+        if (!worker->isRunning() && !worker->isFinished()) {
+            throw std::runtime_error("Cannot start SQLite worker thread");
+        }
+        return worker;
+    }
+
+    void requestStop(Queue *failed = nullptr) noexcept;
+    void closeNoThrow() noexcept;
+    void serve(Access access, const std::string &path) noexcept;
     void drain(Queue &queue, QSqlDatabase &db, const std::string &openError);
     std::string submit(Access access, const std::function<void(QSqlDatabase &)> &action) const;
 
@@ -162,6 +176,38 @@ private:
         return result;
     }
 };
+
+void Repository::requestStop(Queue *failed) noexcept
+{
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        stopping_ = true;
+        // Normally both workers drain all accepted jobs. If a worker itself
+        // failed, release its callers through their broken packaged_task promises.
+        if (failed) {
+            while (!failed->jobs.empty()) {
+                failed->jobs.pop();
+            }
+        }
+    }
+    writes_.ready.notify_all();
+    reads_.ready.notify_all();
+}
+
+void Repository::closeNoThrow() noexcept
+{
+    std::call_once(closeOnce_, [this]() noexcept {
+        requestStop();
+        // Join both workers even on failure. All close() callers observe the
+        // same result once call_once returns.
+        if (reader_ && !reader_->wait()) {
+            waitFailed_ = true;
+        }
+        if (!writer_->wait()) {
+            waitFailed_ = true;
+        }
+    });
+}
 
 std::string Repository::submit(Access access, const std::function<void(QSqlDatabase &)> &action) const
 {
@@ -208,16 +254,29 @@ void Repository::drain(Queue &queue, QSqlDatabase &db, const std::string &openEr
     }
 }
 
-void Repository::serve(Access access, const std::string &path)
+void Repository::serve(Access access, const std::string &path) noexcept
 {
     const bool reading = access == Access::Read;
-    OpenResult result;
-    if (reading) {
-        result = writerOpened_.get_future().get();
-    }
-    const QString name = "fdm_data_" + QUuid::createUuid().toString(QUuid::WithoutBraces);
-    bool registered = false;
-    {
+    const auto signalClosed = qScopeGuard([this, reading]() noexcept {
+        if (reading) {
+            readerClosed_.set_value();
+        }
+    });
+    Queue &queue = reading ? reads_ : writes_;
+    bool published = false;
+    try {
+        OpenResult result;
+        if (reading) {
+            result = writerOpened_.get_future().get();
+        }
+        const QString name = "fdm_data_" + QUuid::createUuid().toString(QUuid::WithoutBraces);
+        bool registered = false;
+        // Destroy the database handle before unregistering, then signal closure.
+        const auto unregister = qScopeGuard([&]() noexcept {
+            if (registered) {
+                QSqlDatabase::removeDatabase(name);
+            }
+        });
         QSqlDatabase db;
         if (result.error.empty()) {
             try {
@@ -239,23 +298,48 @@ void Repository::serve(Access access, const std::string &path)
             }
         }
 
-        // Publish both success and failure. Neither queue may run SQL until
-        // the writer's schema and the reader's read-only settings are ready.
-        if (reading) {
-            readerOpened_.set_value(result.error);
-        } else if (separateReader_) {
-            writerOpened_.set_value(result);
+        if (!reading && separateReader_) {
+            writerOpened_.set_value(std::move(result));
+            published = true;
             result.error = readerOpened_.get_future().get();
         }
-        if (!result.error.empty()) {
+        // A partially opened reader must be gone before its error allows
+        // the writer to close the last writable connection and clean up WAL.
+        if (!result.error.empty() && registered) {
             db.close();
+            db = QSqlDatabase {};
+            QSqlDatabase::removeDatabase(name);
+            registered = false;
         }
-        drain(reading ? reads_ : writes_, db, result.error);
+        if (reading) {
+            std::string peerError = result.error;
+            readerOpened_.set_value(std::move(peerError));
+            published = true;
+        }
+
+        try {
+            drain(queue, db, result.error);
+        } catch (...) {
+            // Wake the other worker before waiting for its connection to close.
+            requestStop(&queue);
+        }
+        // Waiting in close() alone cannot order the two database closes. The
+        // writer must be the last connection for SQLite to clean up the WAL.
+        if (!reading && separateReader_ && result.error.empty()) {
+            readerClosed_.get_future().wait();
+        }
         db.close();
-    }
-    // Qt requires the last query and database handle to die before removal.
-    if (registered) {
-        QSqlDatabase::removeDatabase(name);
+    } catch (...) {
+        // Even an exception creating the connection name or copying an error
+        // into a promise must release the peer waiting for the open result.
+        if (separateReader_ && !published) {
+            if (reading) {
+                readerOpened_.set_exception(std::current_exception());
+            } else {
+                writerOpened_.set_exception(std::current_exception());
+            }
+        }
+        requestStop(&queue);
     }
 }
 

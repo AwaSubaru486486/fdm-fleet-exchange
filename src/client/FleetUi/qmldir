@@ -1,0 +1,7 @@
+module FleetUi
+singleton Theme 1.0 Theme.qml
+Icon 1.0 Icon.qml
+FleetText 1.0 FleetText.qml
+MachineCard 1.0 MachineCard.qml
+PlaneView 1.0 PlaneView.qml
+MiniChart 1.0 MiniChart.qml
